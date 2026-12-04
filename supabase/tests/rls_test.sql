@@ -511,7 +511,12 @@ insert into files (course_id, title, original_name, storage_path, mime, kind, si
 values ((select id from courses where name = 'Corso extra'), 'Finto libro', 'l.pdf', '00000000-0000-0000-0000-00000000000b/l.pdf', 'application/pdf', 'pdf', 1, true, 'X');
 select pg_temp.expect((select not is_book and book_author is null from files where title = 'Finto libro'), 'chi carica non può dichiarare un libro');
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","email":"admin.uno@campus.unimib.it"}', false);
+select set_config('test.pb', (select points from profiles where email = 'n.cognome@campus.unimib.it')::text, false);
+select set_config('test.ub', (select upload_count from profiles where email = 'n.cognome@campus.unimib.it')::text, false);
 select set_book((select id from files where title = 'Furbo'), true, 'P. Atkins', '10a ed.', 'Prof. Rossi, email del 3/12');
+select pg_temp.expect((select uploaded_by is null and author_name is null from files where title = 'Furbo'), 'un libro non mostra chi l''ha caricato');
+select pg_temp.expect((select points from profiles where email = 'n.cognome@campus.unimib.it') = greatest(0, current_setting('test.pb')::int - 10)
+  and (select upload_count from profiles where email = 'n.cognome@campus.unimib.it') = current_setting('test.ub')::int - 1, 'un libro non conta in classifica (punti e caricamenti tolti)');
 select pg_temp.expect((select is_book and book_author = 'P. Atkins' and book_edition = '10a ed.' from files where title = 'Furbo'), 'admin sposta un file tra i libri');
 select pg_temp.expect((select count(*) from book_notes) = 1, 'admin vede chi ha autorizzato');
 select pg_temp.expect((book_space() ->> 'used')::bigint >= 1 and (book_space() ->> 'quota')::bigint = 3221225472, 'spazio dei libri e tetto di 3 GB');
@@ -525,9 +530,34 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 select set_config('test.p', (select points from profiles where email = 'n.cognome@campus.unimib.it')::text, false);
 delete from files where title = 'Furbo';
 select pg_temp.expect((select points from profiles where email = 'n.cognome@campus.unimib.it') = current_setting('test.p')::int, 'eliminare un libro (doppione) non toglie punti');
+select set_config('test.pf', (select points from profiles where email = 'n.cognome@campus.unimib.it')::text, false);
 select set_book((select id from files where title = 'Finto libro'), true, null, null, 'nota');
+select pg_temp.expect((select uploaded_by is null from files where title = 'Finto libro'), 'anche il secondo libro è anonimo');
 select set_book((select id from files where title = 'Finto libro'), false);
+select pg_temp.expect((select uploaded_by = '00000000-0000-0000-0000-00000000000b' from files where title = 'Finto libro')
+  and (select points from profiles where email = 'n.cognome@campus.unimib.it') = current_setting('test.pf')::int, 'tornato tra i materiali: autore e punti restituiti');
 select pg_temp.expect((select not is_book from files where title = 'Finto libro') and (select count(*) from book_notes) = 0, 'un libro torna tra i materiali (nota cancellata)');
+-- libro di un autore del Drive non ancora iscritto: crediti in attesa tolti e poi restituiti
+reset role;
+insert into files (course_id, title, original_name, storage_path, mime, kind, size)
+values ((select id from courses where name = 'Corso extra'), 'Libro Drive', 'ld.pdf', 'drive/ld.pdf', 'application/pdf', 'pdf', 1);
+update files set uploaded_by = null, author_name = 'Autore Drive' where title = 'Libro Drive';
+insert into import_pending (file_id, email) select id, 'autore.drive@campus.unimib.it' from files where title = 'Libro Drive';
+insert into import_credits (email, files, points) values ('autore.drive@campus.unimib.it', 1, 10);
+set role authenticated;
+select set_book((select id from files where title = 'Libro Drive'), true);
+reset role;
+select pg_temp.expect((select points = 0 and files = 0 from import_credits where email = 'autore.drive@campus.unimib.it')
+  and not exists (select 1 from import_pending where email = 'autore.drive@campus.unimib.it')
+  and (select author_name is null from files where title = 'Libro Drive'), 'libro di autore del Drive: nome nascosto e crediti tolti');
+set role authenticated;
+select set_book((select id from files where title = 'Libro Drive'), false);
+reset role;
+select pg_temp.expect((select points = 10 and files = 1 from import_credits where email = 'autore.drive@campus.unimib.it')
+  and exists (select 1 from import_pending where email = 'autore.drive@campus.unimib.it')
+  and (select author_name = 'Autore Drive' from files where title = 'Libro Drive'), 'tornato tra i materiali: nome e crediti del Drive restituiti');
+delete from import_credits where email = 'autore.drive@campus.unimib.it';
+set role authenticated;
 reset role;
 delete from courses where name = 'Corso extra';
 

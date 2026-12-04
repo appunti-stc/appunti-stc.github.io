@@ -779,6 +779,9 @@
         meta = meta || {};
         var f = files.find(function (x) { return x.id === fileId; });
         if (!f) throw new Error('File non trovato');
+        // come nel database: un libro è anonimo; tornando tra i materiali riprende il suo autore
+        if (on && !f.is_book) { f.book_uploader = f.uploaded_by; f.uploaded_by = null; }
+        if (!on && f.is_book) { f.uploaded_by = f.book_uploader || null; }
         f.is_book = Boolean(on);
         f.book_author = on ? clean(meta.author, 200) || null : null;
         f.book_edition = on ? clean(meta.edition, 60) || null : null;

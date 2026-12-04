@@ -757,6 +757,15 @@ create table if not exists public.book_notes (
   updated_by uuid references public.profiles(id) on delete set null,
   updated_at timestamptz not null default now()
 );
+-- i libri sono anonimi e fuori dalla classifica: qui si ricorda chi li aveva caricati e i punti tolti
+-- (per ridarli se il libro torna tra i materiali)
+alter table public.book_notes alter column note drop not null;
+alter table public.book_notes add column if not exists original_uploader uuid references public.profiles(id) on delete set null;
+alter table public.book_notes add column if not exists original_author_name text;
+alter table public.book_notes add column if not exists points_removed integer not null default 0;
+alter table public.book_notes add column if not exists credit_email text;
+alter table public.book_notes add column if not exists credit_points integer not null default 0;
+alter table public.book_notes add column if not exists credit_view integer not null default 0;
 alter table public.book_notes enable row level security;
 drop policy if exists "note libri: solo admin" on public.book_notes;
 create policy "note libri: solo admin" on public.book_notes
@@ -769,26 +778,100 @@ update app_settings set value = '0' where key = 'import_grace_days' and value = 
 insert into app_settings (key, value) values ('books_quota_bytes', '3221225472')  -- 3 GB per i libri
 on conflict (key) do nothing;
 
+-- Un libro non ha autore visibile e non dà punti: tolgo l'autore dal file e i punti che gli aveva fatto
+-- guadagnare (+10 caricamento, +5 per ogni studente che l'ha aperto, +3 per voto). Per gli autori del
+-- Drive non ancora iscritti tolgo i crediti in attesa. Tutto annotato in book_notes per poterlo ridare.
+create or replace function public.book_strip(fid bigint)
+returns void language plpgsql volatile security definer set search_path = public as $$
+declare
+  f files%rowtype;
+  v_viewers int;
+  v_pts int;
+  v_email text;
+  v_view int;
+begin
+  select * into f from files where id = fid;
+  if not found then return; end if;
+  select count(distinct user_id) into v_viewers from file_opens where file_id = fid and user_id is distinct from f.uploaded_by;
+  if f.uploaded_by is not null then
+    v_pts := 10 + v_viewers * public.setting_int('points_per_view', 5)::int + f.vote_count * public.setting_int('points_per_vote', 3)::int;
+    update profiles set points = greatest(0, points - v_pts), upload_count = greatest(0, upload_count - 1) where id = f.uploaded_by;
+    insert into book_notes (file_id, original_uploader, original_author_name, points_removed)
+    values (fid, f.uploaded_by, f.author_name, v_pts)
+    on conflict (file_id) do update set original_uploader = excluded.original_uploader,
+      original_author_name = excluded.original_author_name, points_removed = excluded.points_removed;
+  else
+    select email into v_email from import_pending where file_id = fid;
+    if v_email is not null then
+      v_pts := public.setting_int('import_points_per_file', 10)::int;
+      v_view := v_viewers * public.setting_int('points_per_view', 5)::int;
+      update import_credits set points = greatest(0, points - v_pts), view_points = greatest(0, view_points - v_view),
+        files = greatest(0, files - 1) where email = v_email;
+      delete from import_pending where file_id = fid;
+    end if;
+    insert into book_notes (file_id, original_author_name, credit_email, credit_points, credit_view)
+    values (fid, f.author_name, v_email, coalesce(v_pts, 0), coalesce(v_view, 0))
+    on conflict (file_id) do update set original_author_name = coalesce(book_notes.original_author_name, excluded.original_author_name),
+      credit_email = coalesce(excluded.credit_email, book_notes.credit_email),
+      credit_points = book_notes.credit_points + excluded.credit_points, credit_view = book_notes.credit_view + excluded.credit_view;
+  end if;
+  update files set uploaded_by = null, author_name = null where id = fid;
+end $$;
+revoke execute on function public.book_strip(bigint) from public, anon, authenticated;
+
+-- Il contrario: il file torna tra i materiali con il suo autore e i suoi punti
+create or replace function public.book_restore(fid bigint)
+returns void language plpgsql volatile security definer set search_path = public as $$
+declare n book_notes%rowtype;
+begin
+  select * into n from book_notes where file_id = fid;
+  if not found then return; end if;
+  if n.original_uploader is not null and exists (select 1 from profiles where id = n.original_uploader) then
+    update files set uploaded_by = n.original_uploader, author_name = n.original_author_name where id = fid;
+    update profiles set points = points + n.points_removed, upload_count = upload_count + 1 where id = n.original_uploader;
+  else
+    update files set author_name = n.original_author_name where id = fid;
+    if n.credit_email is not null then
+      insert into import_pending (file_id, email) values (fid, n.credit_email) on conflict do nothing;
+      update import_credits set points = points + n.credit_points, view_points = view_points + n.credit_view, files = files + 1
+      where email = n.credit_email;
+    end if;
+  end if;
+  delete from book_notes where file_id = fid;
+end $$;
+revoke execute on function public.book_restore(bigint) from public, anon, authenticated;
+
 -- Sposta un file nella sezione Libri (on = true) o lo rimette tra i materiali del corso
 create or replace function public.set_book(fid bigint, on_off boolean, author text default null,
                                            edition text default null, note text default null)
 returns void language plpgsql volatile security definer set search_path = public as $$
-declare v_title text;
+declare v_title text; v_was boolean;
 begin
   if not public.is_admin() then raise exception 'Solo gli amministratori gestiscono i libri'; end if;
+  select is_book, title into v_was, v_title from files where id = fid;
+  if not found then raise exception 'File non trovato'; end if;
   update files set is_book = on_off,
     book_author = case when on_off then left(nullif(trim(author), ''), 200) else null end,
     book_edition = case when on_off then left(nullif(trim(edition), ''), 60) else null end
-  where id = fid returning title into v_title;
-  if not found then raise exception 'File non trovato'; end if;
-  if on_off and nullif(trim(note), '') is not null then
-    insert into book_notes (file_id, note, updated_by) values (fid, left(trim(note), 500), auth.uid())
-    on conflict (file_id) do update set note = excluded.note, updated_by = excluded.updated_by, updated_at = now();
-  elsif not on_off then
-    delete from book_notes where file_id = fid;
+  where id = fid;
+  if on_off then
+    if not v_was or exists (select 1 from files where id = fid and uploaded_by is not null) then perform public.book_strip(fid); end if;
+    insert into book_notes (file_id, note, updated_by) values (fid, left(nullif(trim(note), ''), 500), auth.uid())
+    on conflict (file_id) do update set note = coalesce(left(nullif(trim(excluded.note), ''), 500), book_notes.note),
+      updated_by = excluded.updated_by, updated_at = now();
+  elsif v_was then
+    perform public.book_restore(fid);
   end if;
   insert into audit_log (user_id, action, details)
   values (auth.uid(), case when on_off then 'libro_aggiunto' else 'libro_tolto' end, v_title);
+end $$;
+
+-- Libri già spostati prima di questa regola: tolgo autore e punti (una volta sola: poi uploaded_by è vuoto)
+do $$ declare r record; begin
+  for r in select id from public.files where is_book and (uploaded_by is not null
+           or exists (select 1 from public.import_pending p where p.file_id = files.id)) loop
+    perform public.book_strip(r.id);
+  end loop;
 end $$;
 
 -- Spazio usato dai libri e tetto (per il modulo "Aggiungi libro")

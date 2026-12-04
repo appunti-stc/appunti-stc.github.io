@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261204c';
+  var VERSION = '20261204d';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -343,7 +343,7 @@
           (withCourse && f.course ? '<a class="meta-link" href="#/corso/' + f.course.id + '">' + esc(f.course.name) + '</a><span class="dot">·</span>' : '') +
           (f.folder ? '<span class="meta-folder">' + icon('folder') + esc(f.folder) + '</span><span class="dot">·</span>' : '') +
           '<span>' + bytes(f.size) + '</span><span class="dot">·</span><span>' + date(f.created_at) + '</span>' +
-          '<span class="dot">·</span><span>di ' + authorLink(f) + '</span>' +
+          (f.is_book ? '' : '<span class="dot">·</span><span>di ' + authorLink(f) + '</span>') +
           (f.vote_count ? '<span class="dot">·</span><span class="meta-votes" title="Votato utile">' + icon('thumb') + f.vote_count + '</span>' : '') +
         '</div>' +
       '</div>' +
@@ -717,7 +717,7 @@
               (mine || isAdmin() ? ' <button class="link-btn" type="button" data-action="set-folder" data-id="' + f.id + '" data-folder="' + esc(f.folder || '') + '">cambia</button>' : '') + '</dd>' +
             '<dt>Nome file</dt><dd class="break">' + esc(f.original_name) + '</dd>' +
             '<dt>Dimensione</dt><dd>' + bytes(f.size) + '</dd>' +
-            '<dt>Caricato da</dt><dd>' + authorLink(f) + (!f.uploader && f.author_name ? ' <span class="muted small">(dal vecchio Drive, non ancora iscritto)</span>' : '') + '</dd>' +
+            (f.is_book ? '' : '<dt>Caricato da</dt><dd>' + authorLink(f) + (!f.uploader && f.author_name ? ' <span class="muted small">(dal vecchio Drive, non ancora iscritto)</span>' : '') + '</dd>') +
             '<dt>Data</dt><dd>' + dateTime(f.created_at) + '</dd>' +
             '<dt>Aperture</dt><dd>' + (f.open_count || 0) + (f.last_opened_at ? ' · ultima ' + date(f.last_opened_at) : '') + '</dd>' +
           '</dl>' +
