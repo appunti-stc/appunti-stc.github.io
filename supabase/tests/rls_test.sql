@@ -492,6 +492,30 @@ select pg_temp.expect(visit() < now() - interval '2 days', 'nella stessa session
 select pg_temp.expect_error('select admin_stats()', 'statistiche riservate agli admin');
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","email":"admin.uno@campus.unimib.it"}', false);
 select pg_temp.expect((admin_stats() ->> 'uploads_7d')::int >= 1 and json_typeof(admin_stats() -> 'top_files') = 'array', 'statistiche per gli admin');
+-- libri
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000b","email":"n.cognome@campus.unimib.it"}', false);
+select pg_temp.expect_error($q$select set_book((select id from files where title = 'Furbo'), true)$q$, 'solo gli admin spostano file tra i libri');
+insert into files (course_id, title, original_name, storage_path, mime, kind, size, is_book, book_author)
+values ((select id from courses where name = 'Corso extra'), 'Finto libro', 'l.pdf', '00000000-0000-0000-0000-00000000000b/l.pdf', 'application/pdf', 'pdf', 1, true, 'X');
+select pg_temp.expect((select not is_book and book_author is null from files where title = 'Finto libro'), 'chi carica non può dichiarare un libro');
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","email":"admin.uno@campus.unimib.it"}', false);
+select set_book((select id from files where title = 'Furbo'), true, 'P. Atkins', '10a ed.', 'Prof. Rossi, email del 3/12');
+select pg_temp.expect((select is_book and book_author = 'P. Atkins' and book_edition = '10a ed.' from files where title = 'Furbo'), 'admin sposta un file tra i libri');
+select pg_temp.expect((select count(*) from book_notes) = 1, 'admin vede chi ha autorizzato');
+select pg_temp.expect((book_space() ->> 'used')::bigint >= 1 and (book_space() ->> 'quota')::bigint = 3221225472, 'spazio dei libri e tetto di 3 GB');
+reset role;
+select pg_temp.expect(not exists (select 1 from storage_eviction_order('supabase') where file_id = (select id from files where title = 'Furbo')), 'i libri non vengono eliminati in automatico');
+set role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000b","email":"n.cognome@campus.unimib.it"}', false);
+select pg_temp.expect((select count(*) from book_notes) = 0, 'studenti non vedono le autorizzazioni');
+select pg_temp.expect((select is_book from files where title = 'Furbo'), 'studenti vedono i libri');
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","email":"admin.uno@campus.unimib.it"}', false);
+select set_config('test.p', (select points from profiles where email = 'n.cognome@campus.unimib.it')::text, false);
+delete from files where title = 'Furbo';
+select pg_temp.expect((select points from profiles where email = 'n.cognome@campus.unimib.it') = current_setting('test.p')::int, 'eliminare un libro (doppione) non toglie punti');
+select set_book((select id from files where title = 'Finto libro'), true, null, null, 'nota');
+select set_book((select id from files where title = 'Finto libro'), false);
+select pg_temp.expect((select not is_book from files where title = 'Finto libro') and (select count(*) from book_notes) = 0, 'un libro torna tra i materiali (nota cancellata)');
 reset role;
 delete from courses where name = 'Corso extra';
 

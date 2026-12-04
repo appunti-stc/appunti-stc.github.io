@@ -64,7 +64,11 @@ doppioni nel corso; statistiche admin (`admin_stats`); tour di benvenuto (`docs/
 PWA (`docs/manifest.webmanifest`, icone in `docs/img/`); tema scuro (variabili CSS, `--mix`, `--brand`) automatico o scelto col
 pulsante ☾/☀ (`docs/js/theme.js`, `html[data-theme]`, salvato in localStorage); versione telefono/tablet compatta (fine di `style.css`:
 nessun elemento più largo dello schermo, campi a 16px per evitare lo zoom di iOS, corsi su 2 colonne); pagine Rappresentanti e
-Professori (dati nel DB, modificabili dagli admin); firma "Fatto con ♥ da Aleksey Symonenko".
+Professori (dati nel DB, modificabili dagli admin); **sezione Libri** (`#/libri`): i libri sono file del loro corso con
+`files.is_book` (+ `book_author`, `book_edition`), gestiti solo dagli admin con l'RPC `set_book`; non compaiono tra i materiali ma
+nella pagina Libri e nel riquadro «Libri del corso»; autorizzazione in `book_notes` (solo admin); mai eliminati dalla pulizia;
+nessuna penalità se si elimina un libro; tetto `books_quota_bytes` (3 GB, `book_space()`); cernita dei file che sembrano libri
+e dei doppioni in `#/admin/libri` (`bookScore`, `bookDuplicates` in app.js), nuovi libri da `#/libri/nuovo`; firma "Fatto con ♥ da Aleksey Symonenko".
 Studenti: vedono tutto, caricano, creano corsi, segnalano. Admin: modificano/eliminano tutto,
 gestiscono ruoli, sospensioni, contenuti delle pagine. Il primo utente è diventato admin.
 

@@ -209,10 +209,14 @@
       async stats() { return check(await sb.rpc('stats')) || { courses: 0, files: 0, users: 0, bytes: 0 }; },
 
       async listCourses() {
-        var rows = check(await sb.from('courses').select('*, files(count)').order('name'));
-        return rows.map(function (c) {
+        // materiali e libri contati a parte (i libri non sono tra i materiali del corso)
+        var res = await sb.from('courses').select('*, files(count), books:files(count)')
+          .eq('files.is_book', false).eq('books.is_book', true).order('name');
+        if (res.error) res = await sb.from('courses').select('*, files(count)').order('name'); // database non ancora aggiornato
+        return check(res).map(function (c) {
           c.file_count = c.files && c.files[0] ? c.files[0].count : 0;
-          delete c.files;
+          c.book_count = c.books && c.books[0] ? c.books[0].count : 0;
+          delete c.files; delete c.books;
           return c;
         });
       },
@@ -256,6 +260,8 @@
         if (opts.mine && me) q = q.eq('uploaded_by', me.id);
         if (opts.uploader) q = q.eq('uploaded_by', opts.uploader);
         if (opts.authorName) q = q.is('uploaded_by', null).eq('author_name', opts.authorName);
+        if (opts.books) q = q.eq('is_book', true);
+        if (opts.kinds) q = q.in('kind', opts.kinds);
         var s = opts.q ? safeQuery(opts.q) : '';
         if (s) q = q.or('title.ilike.*' + s + '*,description.ilike.*' + s + '*,original_name.ilike.*' + s + '*');
         q = q.limit(opts.limit || 300);
@@ -484,6 +490,20 @@
         return res.error ? [] : (res.data || []).map(function (r) { return Number(typeof r === 'object' ? r.my_votes : r); });
       },
       async setFolder(fileId, name) { check(await sb.rpc('set_folder', { fid: fileId, name: clean(name, 120) })); },
+      // Sezione Libri
+      async listBooks() { return this.listFiles({ books: true, limit: 2000 }); },
+      async setBook(fileId, on, meta) {
+        meta = meta || {};
+        check(await sb.rpc('set_book', { fid: fileId, on_off: Boolean(on), author: clean(meta.author, 200) || null,
+          edition: clean(meta.edition, 60) || null, note: clean(meta.note, 500) || null }));
+      },
+      async bookNotes() {
+        var res = await sb.from('book_notes').select('file_id, note, updated_at');
+        var map = {};
+        (res.data || []).forEach(function (r) { map[r.file_id] = r.note; });
+        return map;
+      },
+      async bookSpace() { return check(await sb.rpc('book_space')) || { used: 0, quota: 3221225472 }; },
       async adminStats() {
         var res = await sb.rpc('admin_stats');
         return res.error ? null : res.data;
@@ -590,6 +610,7 @@
       });
     }
     var favorites = [];
+    var bookNotesDemo = {};
     var votes = {};
     function addFile(courseId, name, blob, title, uploader, minsAgo, description) {
       var t = typeFor(name);
@@ -620,6 +641,9 @@
       addFile(6, 'Temi esame 2026.pdf', pdfBlob('Temi d esame 2026'), 'Temi d\'esame giugno 2026', 'u-3', 200000);
       addFile(6, 'Lezione 05 - Equilibri.pdf', pdfBlob('Lezione 5 - Equilibri'), null, 'u-2', 260000);
       addFile(7, 'Formulario.pdf', pdfBlob('Formulario'), 'Formulario completo', 'u-2', 600000);
+      addFile(1, 'Atkins - Chimica Generale 5a ed. Zanichelli.pdf', pdfBlob('Atkins Chimica Generale'), 'Atkins Chimica Generale', 'u-3', 90000);
+      addFile(6, 'Atkins - Chimica Generale 5a ed. Zanichelli.pdf', pdfBlob('Atkins Chimica Generale'), 'Libro Atkins', 'u-2', 300000);
+      addFile(2, 'Bruice - Chimica Organica (libro).pdf', pdfBlob('Bruice Chimica Organica libro di testo completo'), null, 'u-2', 50000);
       addFile(3, 'Titolazioni acido-base.pdf', pdfBlob('Titolazioni acido-base'), null, 'u-3', 60);
       // cartelle di esempio nel primo corso
       files[0].folder = 'Lezioni'; files[1].folder = 'Esercizi'; files[2].folder = 'Registrazioni';
@@ -648,7 +672,8 @@
       async listCourses() {
         await wait();
         return courses.map(function (c) {
-          return Object.assign({}, c, { file_count: files.filter(function (f) { return f.course_id === c.id; }).length });
+          var mine = files.filter(function (f) { return f.course_id === c.id; });
+          return Object.assign({}, c, { file_count: mine.filter(function (f) { return !f.is_book; }).length, book_count: mine.filter(function (f) { return f.is_book; }).length });
         }).sort(function (a, b) { return a.name.localeCompare(b.name); });
       },
       async getCourse(id) { return courses.find(function (c) { return c.id === id; }) || null; },
@@ -685,6 +710,8 @@
           if (opts.mine && (!me || f.uploaded_by !== me.id)) return false;
           if (opts.uploader && f.uploaded_by !== opts.uploader) return false;
           if (opts.authorName && (f.uploaded_by || f.author_name !== opts.authorName)) return false;
+          if (opts.books && !f.is_book) return false;
+          if (opts.kinds && opts.kinds.indexOf(f.kind) < 0) return false;
           if (s && ![f.title, f.description, f.original_name].some(function (v) { return (v || '').toLowerCase().indexOf(s) >= 0; })) return false;
           return true;
         }).sort(function (a, b) { return b.created_at.localeCompare(a.created_at); }).slice(0, opts.limit || 300).map(withRefs);
@@ -745,6 +772,22 @@
       async setFolder(fileId, name) {
         var f = files.find(function (x) { return x.id === fileId; });
         if (f) f.folder = clean(name, 120) || null;
+      },
+      async listBooks() { return this.listFiles({ books: true, limit: 2000 }); },
+      async setBook(fileId, on, meta) {
+        requireAdmin();
+        meta = meta || {};
+        var f = files.find(function (x) { return x.id === fileId; });
+        if (!f) throw new Error('File non trovato');
+        f.is_book = Boolean(on);
+        f.book_author = on ? clean(meta.author, 200) || null : null;
+        f.book_edition = on ? clean(meta.edition, 60) || null : null;
+        if (on && meta.note) bookNotesDemo[fileId] = clean(meta.note, 500); else if (!on) delete bookNotesDemo[fileId];
+        log(on ? 'libro_aggiunto' : 'libro_tolto', f.title);
+      },
+      async bookNotes() { return Object.assign({}, bookNotesDemo); },
+      async bookSpace() {
+        return { used: files.filter(function (f) { return f.is_book; }).reduce(function (a, f) { return a + f.size; }, 0), quota: 3221225472 };
       },
       async adminStats() {
         var top = files.slice(0, 5).map(function (f) { var c = courses.find(function (x) { return x.id === f.course_id; }); return { id: f.id, title: f.title, open_count: 3, vote_count: f.vote_count || 0, course: c ? c.name : '' }; });

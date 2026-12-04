@@ -84,6 +84,14 @@ alter table public.files add column if not exists processing_error text;
 alter table public.files add column if not exists author_name text;        -- nome dell'autore sul Drive (finché non si iscrive)
 alter table public.files add column if not exists folder text;             -- cartella dentro il corso (es. "Esercizi")
 alter table public.files add column if not exists vote_count integer not null default 0;  -- voti "Utile 👍"
+-- Sezione Libri: i libri restano file del loro corso, ma non compaiono tra i materiali
+alter table public.files add column if not exists is_book boolean not null default false;
+alter table public.files add column if not exists book_author text;
+alter table public.files add column if not exists book_edition text;
+do $$ begin
+  alter table public.files add constraint files_book_len check (char_length(book_author) <= 200 and char_length(book_edition) <= 60);
+exception when duplicate_object then null;
+end $$;
 do $$ begin
   alter table public.files add constraint files_folder_len check (char_length(folder) <= 120);
 exception when duplicate_object then null;
@@ -331,6 +339,9 @@ begin
     new.vote_count := 0;
     new.last_opened_at := null;
     new.pinned := false;
+    new.is_book := false;       -- un file diventa libro solo con set_book (amministratori)
+    new.book_author := null;
+    new.book_edition := null;
   end if;
   return new;
 end $$;
@@ -529,7 +540,7 @@ language sql stable security definer set search_path = public as $$
          coalesce(f.last_opened_at, f.created_at),
          f.storage_path, f.storage_version
   from files f
-  where f.storage = st and not f.pinned
+  where f.storage = st and not f.pinned and not f.is_book  -- i libri non vengono mai eliminati in automatico
     and f.created_at < now() - make_interval(days => public.setting_int('evict_grace_days', 14)::int)
     and (f.imported_at is null or f.imported_at < now() - make_interval(days => public.setting_int('import_grace_days', 183)::int))
   order by 4 asc, 5 asc, f.id asc
@@ -614,7 +625,7 @@ begin
       points = points + case when (select count(*) from files
         where uploaded_by = new.uploaded_by and created_at >= date_trunc('day', now()) and id <= new.id) <= 10 then 10 else 0 end
     where id = new.uploaded_by;
-  elsif tg_op = 'DELETE' and old.uploaded_by is not null
+  elsif tg_op = 'DELETE' and old.uploaded_by is not null and not old.is_book  -- libri (anche doppioni): nessuna penalità
         and coalesce(current_setting('app.auto_evict', true), '') <> '1'
         and exists (select 1 from courses where id = old.course_id) then  -- se il corso è stato eliminato, niente penalità
     update profiles set points = greatest(0, points - 10), upload_count = greatest(0, upload_count - 1)
@@ -733,6 +744,54 @@ begin
   where id = fid and (uploaded_by = auth.uid() or public.is_admin());
   if not found then raise exception 'Solo chi ha caricato il file o un amministratore può cambiarne la cartella'; end if;
 end $$;
+
+-- Sezione Libri ------------------------------------------------------------------------
+-- Chi ha autorizzato la pubblicazione di ogni libro: visibile solo agli amministratori
+create table if not exists public.book_notes (
+  file_id    bigint primary key references public.files(id) on delete cascade,
+  note       text not null check (char_length(note) <= 500),
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+alter table public.book_notes enable row level security;
+drop policy if exists "note libri: solo admin" on public.book_notes;
+create policy "note libri: solo admin" on public.book_notes
+  for select to authenticated using (public.is_admin());
+revoke insert, update, delete on public.book_notes from anon, authenticated;
+grant select on public.book_notes to authenticated;
+
+insert into app_settings (key, value) values ('books_quota_bytes', '3221225472')  -- 3 GB per i libri
+on conflict (key) do nothing;
+
+-- Sposta un file nella sezione Libri (on = true) o lo rimette tra i materiali del corso
+create or replace function public.set_book(fid bigint, on_off boolean, author text default null,
+                                           edition text default null, note text default null)
+returns void language plpgsql volatile security definer set search_path = public as $$
+declare v_title text;
+begin
+  if not public.is_admin() then raise exception 'Solo gli amministratori gestiscono i libri'; end if;
+  update files set is_book = on_off,
+    book_author = case when on_off then left(nullif(trim(author), ''), 200) else null end,
+    book_edition = case when on_off then left(nullif(trim(edition), ''), 60) else null end
+  where id = fid returning title into v_title;
+  if not found then raise exception 'File non trovato'; end if;
+  if on_off and nullif(trim(note), '') is not null then
+    insert into book_notes (file_id, note, updated_by) values (fid, left(trim(note), 500), auth.uid())
+    on conflict (file_id) do update set note = excluded.note, updated_by = excluded.updated_by, updated_at = now();
+  elsif not on_off then
+    delete from book_notes where file_id = fid;
+  end if;
+  insert into audit_log (user_id, action, details)
+  values (auth.uid(), case when on_off then 'libro_aggiunto' else 'libro_tolto' end, v_title);
+end $$;
+
+-- Spazio usato dai libri e tetto (per il modulo "Aggiungi libro")
+create or replace function public.book_space()
+returns json language sql stable security definer set search_path = public as $$
+  select json_build_object('used', coalesce((select sum(size) from files where is_book), 0),
+                           'quota', public.setting_int('books_quota_bytes', 3221225472))
+  where public.is_campus()
+$$;
 
 -- Statistiche per la pagina Amministrazione
 create or replace function public.admin_stats()

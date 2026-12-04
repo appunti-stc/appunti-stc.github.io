@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261111e';
+  var VERSION = '20261204a';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -105,6 +105,7 @@
             }).join('') + '</div>' +
           nav('#/cerca', 'search', 'search', 'Cerca materiali') +
           nav('#/miei', 'mine', 'upload', 'I miei caricamenti') +
+          nav('#/libri', 'books', 'library', 'Libri') +
           nav('#/classifica', 'ranking', 'trophy', 'Classifica') +
           '<p class="nav-label">Corso di studi</p>' +
           nav('#/rappresentanti', 'reps', 'users', 'Rappresentanti') +
@@ -203,6 +204,7 @@
       g.degree = p.degree; g.study_year = p.study_year;
       g.ids = g.members.map(function (c) { return c.id; });
       g.file_count = g.members.reduce(function (n, c) { return n + (c.file_count || 0); }, 0);
+      g.book_count = g.members.reduce(function (n, c) { return n + (c.book_count || 0); }, 0);
       g.new_count = g.members.reduce(function (n, c) { return n + (state.newCounts[c.id] || 0); }, 0);
     });
     return out;
@@ -323,6 +325,7 @@
       '<div class="course-info"><h3>' + esc(c.name) + '</h3>' +
       '<p class="muted">' + (c.teacher ? 'Prof. ' + esc(c.teacher) : 'Docente non indicato') + (when ? ' · ' + esc(when) : '') + '</p>' +
       '<div class="course-foot"><span>' + icon('folder') + c.file_count + ' ' + (c.file_count === 1 ? 'materiale' : 'materiali') + '</span>' +
+        (c.book_count ? '<span>' + icon('library') + c.book_count + ' ' + (c.book_count === 1 ? 'libro' : 'libri') + '</span>' : '') +
         (fresh ? '<span class="badge-new">+' + fresh + ' nuov' + (fresh === 1 ? 'o' : 'i') + '</span>' : '') + '</div>' +
       '</div></a>';
   }
@@ -335,6 +338,7 @@
       '<div class="file-body">' +
         '<a class="file-title" href="#/file/' + f.id + '">' + esc(f.title) + '</a>' + (isNew(f) ? '<span class="badge-new">Nuovo</span>' : '') +
         '<div class="file-meta"><span class="tag kind-' + f.kind + '">' + k.label + '</span>' +
+          (f.is_book ? '<span class="tag tag-book">Libro</span>' : '') +
           (withAA && f.aa ? '<span class="tag tag-aa">' + esc(aaShort(f.aa)) + '</span>' : '') +
           (withCourse && f.course ? '<a class="meta-link" href="#/corso/' + f.course.id + '">' + esc(f.course.name) + '</a><span class="dot">·</span>' : '') +
           (f.folder ? '<span class="meta-folder">' + icon('folder') + esc(f.folder) + '</span><span class="dot">·</span>' : '') +
@@ -565,7 +569,10 @@
     var members = group.members;
     if (members.length < 2) everyAA = false;
     var lists = await Promise.all((everyAA ? members : [course]).map(function (c) { return Api.listFiles({ courseId: c.id }); }));
-    var all = [].concat.apply([], lists);
+    // i libri del corso (di tutti gli anni accademici) stanno nella sezione Libri, non tra i materiali
+    var groupBooks = (await Api.listBooks().catch(function () { return []; }))
+      .filter(function (b) { return group.ids.indexOf(b.course_id) >= 0; });
+    var all = [].concat.apply([], lists).filter(function (f) { return !f.is_book; });
     if (everyAA) {
       var aaOf = {};
       members.forEach(function (c) { aaOf[c.id] = c.aa; });
@@ -624,14 +631,15 @@
             (everyAA ? '' : '<button class="btn btn-light btn-sm danger" type="button" data-action="delete-course" data-id="' + id + '" data-name="' + esc(course.name + (members.length > 1 && course.aa ? ' (A.A. ' + course.aa + ')' : '')) + '" data-count="' + all.length + '">' + icon('trash') + 'Elimina</button>') : '') +
           '</div></div>' +
       '</section>' + aaBar +
-      '<div class="course-layout">' +
+      '<div class="course-layout"><div class="course-main">' +
+        (groupBooks.length ? courseBooksPanel(groupBooks) : '') +
         '<section class="panel"><div class="panel-head wrap"><nav class="tabs" aria-label="Filtra per tipo">' +
           tab('', 'Tutti', all.length) +
           Object.keys(KINDS).filter(function (k) { return counts[k]; }).map(function (k) { return tab(k, KINDS[k].plural, counts[k]); }).join('') +
           '</nav><div class="course-tools">' + sortSel + '<form class="inline-search" data-form="filter-course" data-id="' + id + '" data-kind="' + kind + '" data-folder="' + esc(folder) + '" data-order="' + keep.ordine + '" data-aa="' + keep.aa + '">' + icon('search') +
           '<input type="search" name="q" value="' + esc(q) + '" placeholder="Cerca nel corso"></form></div></div>' + folderBar +
           (files.length ? fileList(files, false, everyAA) : empty('folder', q || kind || folder ? 'Nessun materiale corrisponde ai filtri.' : 'Questo corso non ha ancora materiali. Sii il primo a contribuire!')) +
-        '</section>' +
+        '</section></div>' +
         uploadPanel(id, allFolders, folder !== '__none' ? folder : '', members, everyAA ? null : course) +
       '</div>', course.name);
     loadThumbs();
@@ -685,6 +693,7 @@
     }
     var mine = f.uploaded_by === state.user.id;
     var voted = mine ? false : (await Api.myVotes([f.id]).catch(function () { return []; })).indexOf(f.id) >= 0;
+    var bookNote = f.is_book && isAdmin() ? (await Api.bookNotes().catch(function () { return {}; }))[f.id] || '' : '';
     var viewer;
     if (notice) viewer = '<div class="no-preview files-notice">' + icon('alert') + '<h2>File momentaneamente non disponibile</h2><p>' + esc(notice) + '</p></div>';
     else if (f.kind === 'pdf') viewer = '<iframe src="' + esc(url) + '" title="' + esc(f.title) + '"></iframe>';
@@ -700,6 +709,9 @@
         '<aside class="panel file-details"><span class="tag kind-' + f.kind + '">' + k.label + '</span>' +
           '<h1>' + esc(f.title) + '</h1>' + (f.description ? '<p class="file-desc">' + esc(f.description) + '</p>' : '') +
           '<dl class="details">' +
+            (f.is_book ? '<dt>Autore</dt><dd>' + (f.book_author ? esc(f.book_author) : '<span class="muted">non indicato</span>') + '</dd>' +
+              (f.book_edition ? '<dt>Edizione</dt><dd>' + esc(f.book_edition) + '</dd>' : '') +
+              (isAdmin() ? '<dt>Autorizzazione</dt><dd>' + (bookNote ? esc(bookNote) : '<span class="muted">non indicata</span>') + ' <span class="muted small">(solo admin)</span></dd>' : '') : '') +
             '<dt>Corso</dt><dd><a href="#/corso/' + f.course_id + '">' + esc(f.course ? f.course.name : '') + '</a></dd>' +
             '<dt>Cartella</dt><dd>' + (f.folder ? '<a href="#/corso/' + f.course_id + '?cartella=' + encodeURIComponent(topFolder(f)) + '">' + esc(f.folder) + '</a>' : '<span class="muted">nessuna</span>') +
               (mine || isAdmin() ? ' <button class="link-btn" type="button" data-action="set-folder" data-id="' + f.id + '" data-folder="' + esc(f.folder || '') + '">cambia</button>' : '') + '</dd>' +
@@ -718,7 +730,10 @@
             (f.uploaded_by !== state.user.id ? '<button class="btn btn-ghost btn-block btn-report" type="button" data-action="report" data-id="' + f.id + '">' + icon('flag') + 'Segnala contenuto inappropriato</button>' : '') +
             (isAdmin() && (f.storage === 'b2' || f.storage === 'r2') ? '<button class="btn btn-ghost btn-block" type="button" data-action="toggle-pin" data-id="' + f.id + '" data-pinned="' + (f.pinned ? '1' : '') + '">' +
               icon('shield') + (f.pinned ? 'Rimuovi protezione' : 'Proteggi dall\'eliminazione automatica') + '</button>' : '') +
-            (isAdmin() ? '<button class="btn btn-danger btn-block" type="button" data-action="delete-file" data-id="' + f.id + '" data-back="#/corso/' + f.course_id + '">' + icon('trash') + 'Elimina materiale</button>' : '') +
+            (isAdmin() && (f.is_book || f.kind === 'pdf' || f.kind === 'document') ? '<button class="btn btn-ghost btn-block" type="button" data-action="edit-book" data-id="' + f.id + '">' + icon('library') +
+              (f.is_book ? 'Modifica dati del libro' : 'Sposta nella sezione Libri') + '</button>' : '') +
+            (isAdmin() && f.is_book ? '<button class="btn btn-ghost btn-block" type="button" data-action="unbook" data-id="' + f.id + '">' + icon('folder') + 'Rimetti tra i materiali del corso</button>' : '') +
+            (isAdmin() ? '<button class="btn btn-danger btn-block" type="button" data-action="delete-file" data-id="' + f.id + '" data-back="' + (f.is_book ? '#/libri' : '#/corso/' + f.course_id) + '">' + icon('trash') + (f.is_book ? 'Elimina libro' : 'Elimina materiale') + '</button>' : '') +
           '</div></aside>' +
       '</div>', f.title);
   }
@@ -754,6 +769,239 @@
         (files.length ? fileList(files, true) : empty('upload', 'Non hai ancora caricato nessun file.', '<a class="btn btn-primary" href="#/corsi">' + icon('book') + 'Scegli un corso</a>')) +
       '</section>', 'I miei caricamenti');
     loadThumbs();
+  }
+
+  // ---- Libri ------------------------------------------------------------------------------
+  // I libri sono file normali del loro corso con is_book = true (solo gli admin li gestiscono):
+  // non compaiono tra i materiali, ma nella pagina Libri e nel riquadro «Libri del corso».
+  function bookLine(b) {
+    return [b.book_author, b.book_edition].filter(Boolean).map(esc).join(' · ');
+  }
+  function bookCard(b) {
+    fileCache[b.id] = b;
+    return '<a class="book-card" href="#/file/' + b.id + '"><span class="book-spine cover-' + ((b.course && b.course.color) || 0) % 8 + '">' + icon('library') + '</span>' +
+      '<span class="book-text"><strong>' + esc(b.title) + '</strong>' +
+      (bookLine(b) ? '<small>' + bookLine(b) + '</small>' : '') +
+      '<small class="muted">' + bytes(b.size) + '</small></span></a>';
+  }
+  function courseBooksPanel(books) {
+    return '<section class="panel course-books"><div class="panel-head"><h2>' + icon('library') + 'Libri del corso</h2><a class="link" href="#/libri">Tutti i libri →</a></div>' +
+      '<div class="book-grid">' + books.map(bookCard).join('') + '</div></section>';
+  }
+
+  async function booksPage(params) {
+    loading('books');
+    var res = await Promise.all([Api.listBooks(), Api.listCourses()]);
+    var books = res[0];
+    var q = (params.get('q') || '').toLowerCase();
+    // raggruppati per insegnamento (tutti gli anni accademici insieme), nell'ordine di laurea e anno
+    var groups = groupCourses(res[1]);
+    var byCourse = {};
+    groups.forEach(function (g) { g.ids.forEach(function (id) { byCourse[id] = g; }); });
+    var shown = books.filter(function (b) {
+      return !q || [b.title, b.book_author, b.book_edition, b.original_name, b.course && b.course.name].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; });
+    });
+    var sections = [];
+    var bucket = {};
+    shown.forEach(function (b) {
+      var g = byCourse[b.course_id] || { key: 'x' + b.course_id, name: b.course ? b.course.name : 'Altro', degree: null, study_year: null };
+      if (!bucket[g.key]) { bucket[g.key] = { g: g, list: [] }; sections.push(bucket[g.key]); }
+      bucket[g.key].list.push(b);
+    });
+    var rank = function (g) { return (g.degree === 'triennale' ? 0 : g.degree === 'magistrale' ? 10 : 20) + (Number(g.study_year) || 9); };
+    sections.sort(function (a, b) { return rank(a.g) - rank(b.g) || a.g.name.localeCompare(b.g.name, 'it'); });
+    sections.forEach(function (sec) { sec.list.sort(function (a, b) { return a.title.localeCompare(b.title, 'it', { numeric: true }); }); });
+    var adminBar = isAdmin() ? '<div class="welcome-actions">' +
+      '<a class="btn btn-primary" href="#/libri/nuovo">' + icon('plus') + 'Aggiungi libro</a>' +
+      '<a class="btn btn-ghost" href="#/admin/libri">' + icon('search') + 'Cerca libri nei corsi</a></div>' : '';
+    render('books',
+      '<div class="page-head"><div><p class="eyebrow">Biblioteca</p><h1>Libri</h1>' +
+        '<p class="muted">I libri di testo dei corsi, messi a disposizione con il permesso di autori e docenti.</p></div>' + adminBar + '</div>' +
+      '<form class="filter-bar" data-form="filter-books"><div class="input-ic grow">' + icon('search') +
+        '<input type="search" name="q" value="' + esc(params.get('q') || '') + '" placeholder="Cerca per titolo, autore o corso"></div>' +
+        '<button class="btn btn-ghost" type="submit">Cerca</button></form>' +
+      (sections.length ? sections.map(function (sec) {
+        var g = sec.g;
+        return '<section class="panel books-section"><div class="panel-head wrap"><h2>' + esc(g.name) + '</h2>' +
+          '<span class="muted small">' + (placementOf(g) ? esc(placementLabel(placementOf(g))) + ' · ' : '') + sec.list.length + ' libr' + (sec.list.length === 1 ? 'o' : 'i') +
+          (g.id ? ' · <a href="#/corso/' + g.id + '">vai al corso</a>' : '') + '</span></div>' +
+          '<div class="book-grid">' + sec.list.map(bookCard).join('') + '</div></section>';
+      }).join('') : '<div class="panel">' + empty('library', q ? 'Nessun libro corrisponde alla ricerca.' : 'Non ci sono ancora libri.' +
+        (isAdmin() ? ' Usa «Cerca libri nei corsi» per spostare qui quelli già caricati, o «Aggiungi libro».' : '')) + '</div>'), 'Libri');
+  }
+
+  // Probabilità che un file sia un libro: parole chiave, editori, autori di manuali, ISBN, dimensione
+  var BOOK_HINTS = [
+    { re: /\b(libro|libri|manuale|textbook|e-?book|testo di riferimento)\b/, pts: 4, why: 'parola «libro/manuale»' },
+    { re: /\b(edizione|edition|\d+\s?(a|°|th|nd|rd|st)\s?ed\b|ed\.\s?\d)/, pts: 3, why: 'edizione' },
+    { re: /97[89][-\s]?\d[-\s\d]{8,14}\d|isbn/, pts: 5, why: 'ISBN' },
+    { re: /zanichelli|edises|piccin|mcgraw|pearson|wiley|springer|elsevier|oxford univ|cambridge univ|ambrosiana|edra|esculapio|idelson|sorbona|delfino|utet|hoepli|bollati|\bcea\b|w\.?\s?h\.?\s?freeman|prentice|cengage|academic press/, pts: 4, why: 'editore' },
+    { re: /atkins|zumdahl|petrucci|kotz|silvestroni|bruice|mcmurry|clayden|solomons|vollhardt|skoog|holler|housecroft|shriver|greenwood|cotton|wilkinson|levine|mcquarrie|castellan|sakurai|griffiths|halliday|resnick|mazzoldi|serway|giancoli|lehninger|voet|stryer|pavia|silverstein|lakowicz|morrison|boyd|smith march|carey|sundberg|harris|whitten|tro |oxtoby|chang|averill|nelson|bertini|rubino|cozzi|bottaccio|peloso|liberti|sacco|nicolini/, pts: 3, why: 'autore di manuali' },
+    { re: /libgen|z-?lib|zlibrary|pdfdrive|anna'?s archive|b-ok/, pts: 4, why: 'scaricato da una biblioteca online' },
+  ];
+  var NOT_BOOK = /\b(appunt|riassunt|esercizi|esercitazion|lezione|lezioni|slide|esame|esami|prova|prove|compito|compiti|formulario|dispens|laboratorio|relazione|tutorato|soluzion|domande|scritto|orale|simulazione|quiz|lab)\w*/;
+  function bookScore(f) {
+    var text = [f.title, f.original_name, f.folder].join(' ').toLowerCase();
+    var score = 0, why = [];
+    BOOK_HINTS.forEach(function (h) { if (h.re.test(text)) { score += h.pts; why.push(h.why); } });
+    if (/\blibr|\btest[io]\b|manual|textbook/.test(String(f.folder || '').toLowerCase())) { score += 3; why.push('cartella «' + f.folder + '»'); }
+    if (f.size > 25 * 1048576) { score += 1; why.push('file grande (' + bytes(f.size) + ')'); }
+    if (f.size > 60 * 1048576) score += 1;
+    if (NOT_BOOK.test(text)) { score -= 4; why.push('sembra un appunto o un esercizio'); }
+    return { score: score, why: why };
+  }
+  function normTitle(v) {
+    return String(v || '').toLowerCase().replace(/\.[a-z0-9]{2,5}$/, '').replace(/\(\d+\)|copia di|copy of|\b(libro|pdf)\b/g, ' ')
+      .replace(/[^a-z0-9àèéìòù]+/g, ' ').trim();
+  }
+  // Gruppi di doppioni: stesso file (stessa dimensione e tipo) o stesso titolo con dimensione quasi uguale
+  function bookDuplicates(list) {
+    var parent = list.map(function (_, i) { return i; });
+    var find = function (i) { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+    for (var i = 0; i < list.length; i++) {
+      for (var j = i + 1; j < list.length; j++) {
+        var a = list[i], b = list[j];
+        var sameFile = a.size === b.size && a.kind === b.kind;
+        var near = Math.abs(a.size - b.size) <= Math.max(a.size, b.size) * 0.03;
+        var sameName = normTitle(a.title) === normTitle(b.title) || normTitle(a.original_name) === normTitle(b.original_name);
+        if (sameFile || (sameName && near)) parent[find(i)] = find(j);
+      }
+    }
+    var groups = {};
+    list.forEach(function (f, i) { (groups[find(i)] = groups[find(i)] || []).push(f); });
+    return Object.keys(groups).map(function (k) { return groups[k]; }).filter(function (g) { return g.length > 1; }).map(function (g) {
+      // si tiene quello già nei libri, poi il più aperto, poi il più votato, poi il più vecchio
+      return g.sort(function (a, b) {
+        return (b.is_book ? 1 : 0) - (a.is_book ? 1 : 0) || (b.open_count || 0) - (a.open_count || 0) ||
+          (b.vote_count || 0) - (a.vote_count || 0) || String(a.created_at).localeCompare(String(b.created_at));
+      });
+    });
+  }
+
+  // Cernita (solo admin): i file dei corsi che sembrano libri, da spostare nella sezione Libri, e i doppioni da eliminare
+  async function bookSortPage() {
+    if (!isAdmin()) return errorPage('Accesso negato', 'Questa sezione è riservata agli amministratori.');
+    loading('books');
+    var all = await Api.listFiles({ kinds: ['pdf', 'document'], limit: 5000 });
+    var books = all.filter(function (f) { return f.is_book; });
+    var cands = all.filter(function (f) { return !f.is_book; }).map(function (f) { var r = bookScore(f); f._score = r.score; f._why = r.why; return f; })
+      .filter(function (f) { return f._score >= 3; }).sort(function (a, b) { return b._score - a._score || b.size - a.size; });
+    var dups = bookDuplicates(books.concat(cands));
+    var dupIds = {};
+    dups.forEach(function (g) { g.slice(1).forEach(function (f) { dupIds[f.id] = true; }); });
+    all.forEach(function (f) { fileCache[f.id] = f; });
+    var row = function (f, checked, name, extra) {
+      return '<li class="sort-row"><label><input type="checkbox" name="' + name + '" value="' + f.id + '"' + (checked ? ' checked' : '') + '>' +
+        '<span class="sort-text"><a href="#/file/' + f.id + '" target="_blank" rel="noopener">' + esc(f.title) + '</a>' +
+        '<small class="muted">' + esc(f.course ? f.course.name : '') + ' · ' + bytes(f.size) + ' · ' + (f.open_count || 0) + ' aperture' + (extra ? ' · ' + extra : '') + '</small></span></label></li>';
+    };
+    var dupHtml = dups.length ? '<section class="panel"><div class="panel-head"><h2>' + icon('alert') + 'Doppioni</h2><span class="muted small">' + dups.length + ' grupp' + (dups.length === 1 ? 'o' : 'i') + '</span></div>' +
+      '<p class="small muted">Per ogni gruppo resta il primo (già tra i libri, o il più aperto); gli altri spuntati vengono eliminati. Chi li aveva caricati non perde punti.</p>' +
+      dups.map(function (g) {
+        return '<ul class="sort-list dup-group"><li class="sort-keep">' + icon('check') + '<span class="sort-text"><strong>Resta: ' + esc(g[0].title) + '</strong>' +
+          '<small class="muted">' + esc(g[0].course ? g[0].course.name : '') + ' · ' + bytes(g[0].size) + ' · ' + (g[0].open_count || 0) + ' aperture' + (g[0].is_book ? ' · già tra i libri' : '') + '</small></span></li>' +
+          g.slice(1).map(function (f) { return row(f, true, 'delete', 'doppione da eliminare'); }).join('') + '</ul>';
+      }).join('') + '</section>' : '';
+    var moveList = cands.filter(function (f) { return !dupIds[f.id]; });
+    var moveHtml = '<section class="panel"><div class="panel-head"><h2>' + icon('library') + 'Probabili libri nei corsi</h2><span class="muted small">' + moveList.length + ' file</span></div>' +
+      (moveList.length ? '<p class="small muted">Spuntati in automatico quelli quasi certi. Controlla gli altri (si aprono in una nuova scheda) e togli la spunta a ciò che non è un libro.</p>' +
+        '<ul class="sort-list">' + moveList.map(function (f) { return row(f, f._score >= 5, 'move', f._why.join(', ')); }).join('') + '</ul>'
+        : empty('library', 'Nessun file dei corsi sembra un libro.')) + '</section>';
+    render('books',
+      '<a class="back-link" href="#/libri">' + icon('arrow-left') + 'Libri</a>' +
+      '<div class="page-head"><div><p class="eyebrow">Amministrazione</p><h1>Cerca libri nei corsi</h1>' +
+        '<p class="muted">I file spuntati vengono spostati nella sezione Libri (e tolti dai materiali del corso); i doppioni spuntati vengono eliminati.</p></div></div>' +
+      '<form data-form="book-sort">' + dupHtml + moveHtml +
+        '<section class="panel">' + input('Autorizzazione per i libri spostati (visibile solo agli admin)', 'note', '', 'maxlength="500" placeholder="es. Autorizzati dai docenti, email del 3/12"') +
+          '<p class="small muted">Autore ed edizione si possono aggiungere dopo, dalla pagina di ogni libro.</p>' +
+          '<p class="small" data-sort-progress></p>' +
+          '<button class="btn btn-primary" type="submit">' + icon('check') + 'Applica</button></section>' +
+      '</form>', 'Cerca libri nei corsi');
+  }
+  async function applyBookSort(form) {
+    var pick = function (n) { return Array.prototype.map.call(form.querySelectorAll('input[name="' + n + '"]:checked'), function (i) { return Number(i.value); }); };
+    var move = pick('move'), del = pick('delete');
+    if (!move.length && !del.length) return toast('Non hai spuntato nessun file.', 'error');
+    if (!confirm('Spostare ' + move.length + ' file nella sezione Libri ed eliminare ' + del.length + ' doppioni? L\'eliminazione è definitiva.')) return;
+    var note = form.note.value;
+    var out = form.querySelector('[data-sort-progress]');
+    var btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    var done = 0, errors = [];
+    var step = function () { out.textContent = 'In corso… ' + done + ' di ' + (move.length + del.length); };
+    for (var i = 0; i < move.length; i++) {
+      try { await Api.setBook(move[i], true, { note: note }); } catch (e) { errors.push((fileCache[move[i]] || {}).title + ': ' + e.message); }
+      done++; step();
+    }
+    for (var j = 0; j < del.length; j++) {
+      var f = fileCache[del[j]];
+      // prima diventa libro (così chi l'aveva caricato non perde punti), poi si elimina
+      try { await Api.setBook(del[j], true, { note: note }); await Api.deleteFile(f); } catch (e) { errors.push((f || {}).title + ': ' + e.message); }
+      done++; step();
+    }
+    if (errors.length) { out.textContent = 'Completato con ' + errors.length + ' errori: ' + errors.join(' · '); btn.disabled = false; return; }
+    toast(move.length + ' file spostati nei libri, ' + del.length + ' doppioni eliminati.');
+    go('#/libri');
+  }
+
+  // Nuovo libro (solo admin): si carica nel corso scelto e diventa subito un libro; niente doppioni
+  async function bookFormPage(params) {
+    if (!isAdmin()) return errorPage('Accesso negato', 'Solo gli amministratori aggiungono libri.');
+    loading('books');
+    var res = await Promise.all([Api.listCourses(), Api.bookSpace().catch(function () { return null; })]);
+    var groups = groupCourses(res[0]).sort(function (a, b) { return a.name.localeCompare(b.name, 'it'); });
+    var space = res[1];
+    var pre = Number(params.get('corso')) || 0;
+    render('books',
+      '<a class="back-link" href="#/libri">' + icon('arrow-left') + 'Libri</a>' +
+      '<div class="panel form-panel"><h1>Aggiungi libro</h1>' +
+        '<p class="muted">Il libro sarà visibile nella sezione Libri e nel corso scelto. Se è già presente (stesso file o stesso titolo) non viene caricato di nuovo.</p>' +
+        (space ? '<p class="small">Spazio per i libri: <strong>' + bytes(space.used) + '</strong> usati su ' + bytes(space.quota) + '.</p>' : '') +
+        '<form class="form" data-form="new-book">' +
+          '<label>Corso *<select name="course" required><option value="">Scegli il corso…</option>' + groups.map(function (g) {
+            return '<option value="' + g.id + '"' + (g.ids.indexOf(pre) >= 0 ? ' selected' : '') + '>' + esc(g.name) + (placementOf(g) ? ' — ' + esc(placementLabel(placementOf(g))) : '') + '</option>';
+          }).join('') + '</select></label>' +
+          input('Titolo *', 'title', '', 'required maxlength="200" placeholder="es. Chimica generale"') +
+          '<div class="form-row">' + input('Autore', 'author', '', 'maxlength="200" placeholder="es. P. Atkins, L. Jones"') +
+            input('Edizione', 'edition', '', 'maxlength="60" placeholder="es. 5a ed., Zanichelli 2018"') + '</div>' +
+          input('Autorizzazione (visibile solo agli admin) *', 'note', '', 'required maxlength="500" placeholder="es. Prof. Rossi, email del 3/12"') +
+          '<label class="dropzone" data-dropzone><input type="file" name="files" accept=".pdf,.epub,.djvu,.doc,.docx" data-file-input>' + icon('upload') +
+            '<strong>Scegli il file del libro</strong><span>PDF consigliato · max ' + CFG.maxUploadMb + ' MB</span></label>' +
+          '<ul class="selected-files" data-selected></ul>' +
+          '<div class="progress" data-progress hidden><div class="progress-bar" data-progress-bar></div><span data-progress-label></span></div>' +
+          '<div class="form-actions"><a class="btn btn-ghost" href="#/libri">Annulla</a><button class="btn btn-primary" type="submit">' + icon('upload') + 'Carica il libro</button></div>' +
+        '</form></div>', 'Aggiungi libro');
+  }
+  async function uploadBook(form) {
+    var file = (form.querySelector('[data-file-input]').files || [])[0];
+    if (!form.course.value) return toast('Scegli il corso.', 'error');
+    if (!form.title.value.trim()) return toast('Scrivi il titolo.', 'error');
+    if (!file) return toast('Scegli il file del libro.', 'error');
+    if (!Api.typeFor(file.name)) return toast('Formato non ammesso: ' + file.name, 'error');
+    if (file.size > CFG.maxUploadMb * 1048576) return toast('Il file supera il limite di ' + CFG.maxUploadMb + ' MB.', 'error');
+    var btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      var books = await Api.listBooks();
+      var same = books.filter(function (b) { return b.size === file.size; })[0];
+      if (same) { btn.disabled = false; return infoModal('Libro già presente', '<p>Questo file è già nella sezione Libri: <a href="#/file/' + same.id + '">' + esc(same.title) + '</a>.</p>'); }
+      var twin = books.filter(function (b) { return normTitle(b.title) === normTitle(form.title.value) || normTitle(b.original_name) === normTitle(file.name); })[0];
+      if (twin && !confirm('Esiste già un libro con lo stesso titolo («' + twin.title + '»' + (twin.book_edition ? ', ' + twin.book_edition : '') + ').\n\nCaricarlo lo stesso? (ok solo se è un\'altra edizione)')) { btn.disabled = false; return; }
+      var space = await Api.bookSpace().catch(function () { return null; });
+      if (space && space.used + file.size > space.quota) {
+        btn.disabled = false;
+        return infoModal('Spazio per i libri esaurito', '<p>I libri occupano già ' + bytes(space.used) + ' su ' + bytes(space.quota) + '. Elimina un libro che non serve più o chiedi di alzare il limite.</p>');
+      }
+      var progress = form.querySelector('[data-progress]'), bar = form.querySelector('[data-progress-bar]'), label = form.querySelector('[data-progress-label]');
+      progress.hidden = false;
+      var up = await Api.uploadFile(Number(form.course.value), file, { title: form.title.value }, function (p) {
+        bar.style.width = Math.round(p * 100) + '%';
+        label.textContent = p < 1 ? Math.round(p * 100) + '%' : 'Salvataggio…';
+      });
+      await Api.setBook(up.id, true, { author: form.author.value, edition: form.edition.value, note: form.note.value });
+      toast('Libro «' + form.title.value.trim() + '» aggiunto.');
+      go('#/file/' + up.id);
+    } catch (err) { btn.disabled = false; fail(err); }
   }
 
   // Pagina di uno studente: lega, punti e tutto ciò che ha pubblicato
@@ -796,7 +1044,7 @@
     ruolo_admin_assegnato: 'admin assegnato', ruolo_admin_revocato: 'admin revocato',
     file_eliminato_auto: 'eliminato in automatico', file_protetto: 'file protetto', file_non_protetto: 'protezione rimossa',
     utente_sospeso: 'utente sospeso', utente_riattivato: 'utente riattivato',
-    file_importato: 'importato dal Drive', archivio_scompattato: 'ZIP scompattato', codice_servizio_generato: 'codice di servizio',
+    file_importato: 'importato dal Drive', libro_aggiunto: 'libro aggiunto', libro_tolto: 'tolto dai libri', archivio_scompattato: 'ZIP scompattato', codice_servizio_generato: 'codice di servizio',
   };
 
   async function adminPage(params) {
@@ -1286,6 +1534,9 @@
       else if ((m = /^\/utente\/([0-9a-f-]{36}|u-[\w-]+)$/.exec(h.path))) await userPage(m[1]);
       else if (h.path === '/autore') await authorPage(h.params.get('nome') || '');
       else if (h.path === '/classifica') await rankingPage();
+      else if (h.path === '/libri') await booksPage(h.params);
+      else if (h.path === '/libri/nuovo') await bookFormPage(h.params);
+      else if (h.path === '/admin/libri') await bookSortPage();
       else if (h.path === '/rappresentanti') await repsPage();
       else if (h.path === '/professori') await profsPage();
       else if (h.path === '/admin') await adminPage(h.params);
@@ -1349,6 +1600,22 @@
           var back = el.getAttribute('data-back');
           if (back) go(back); else route();
         } catch (err) { el.disabled = false; fail(err); }
+        return;
+      }
+      case 'edit-book': {
+        var bf = fileCache[id] || await Api.getFile(Number(id));
+        var notes = await Api.bookNotes().catch(function () { return {}; });
+        openModal(bf.is_book ? 'Dati del libro' : 'Sposta nella sezione Libri',
+          '<p class="muted small">«' + esc(bf.title) + '» non comparirà più tra i materiali del corso, ma nella sezione Libri e nel riquadro «Libri del corso».</p>' +
+          input('Autore', 'author', bf.book_author, 'maxlength="200" placeholder="es. P. Atkins, L. Jones"') +
+          input('Edizione', 'edition', bf.book_edition, 'maxlength="60" placeholder="es. 5a edizione, Zanichelli 2018"') +
+          input('Autorizzazione (visibile solo agli admin)', 'note', notes[bf.id] || '', 'maxlength="500" placeholder="es. Prof. Rossi, email del 3/12"'),
+          function (data) { return Api.setBook(bf.id, true, data); });
+        return;
+      }
+      case 'unbook': {
+        if (!confirm('Rimettere questo file tra i materiali del corso? Uscirà dalla sezione Libri.')) return;
+        try { await Api.setBook(Number(id), false); toast('Il file è tornato tra i materiali del corso.'); route(); } catch (err) { fail(err); }
         return;
       }
       case 'delete-course': {
@@ -1652,6 +1919,9 @@
         return;
       }
       case 'upload': return upload(form);
+      case 'new-book': return uploadBook(form);
+      case 'book-sort': return applyBookSort(form);
+      case 'filter-books': return go('#/libri' + qs({ q: data.q }));
       case 'modal': {
         if (!modalSubmit) return closeModal();
         var save = form.querySelector('button[type=submit]');
