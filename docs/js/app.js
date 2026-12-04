@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261204e';
+  var VERSION = '20261204f';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -814,7 +814,7 @@
       '<a class="btn btn-ghost" href="#/admin/libri">' + icon('search') + 'Cerca libri nei corsi</a></div>' : '';
     render('books',
       '<div class="page-head"><div><p class="eyebrow">Biblioteca</p><h1>Libri</h1>' +
-        '<p class="muted">I libri di testo dei corsi, messi a disposizione dai docenti.</p></div>' + adminBar + '</div>' +
+        '<p class="muted">I libri di testo dei corsi.</p></div>' + adminBar + '</div>' +
       '<form class="filter-bar" data-form="filter-books"><div class="input-ic grow">' + icon('search') +
         '<input type="search" name="q" value="' + esc(params.get('q') || '') + '" placeholder="Cerca per titolo, autore o corso"></div>' +
         '<button class="btn btn-ghost" type="submit">Cerca</button></form>' +
