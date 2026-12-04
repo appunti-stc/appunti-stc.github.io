@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261204d';
+  var VERSION = '20261204e';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -693,7 +693,6 @@
     }
     var mine = f.uploaded_by === state.user.id;
     var voted = mine ? false : (await Api.myVotes([f.id]).catch(function () { return []; })).indexOf(f.id) >= 0;
-    var bookNote = f.is_book && isAdmin() ? (await Api.bookNotes().catch(function () { return {}; }))[f.id] || '' : '';
     var viewer;
     if (notice) viewer = '<div class="no-preview files-notice">' + icon('alert') + '<h2>File momentaneamente non disponibile</h2><p>' + esc(notice) + '</p></div>';
     else if (f.kind === 'pdf') viewer = '<iframe src="' + esc(url) + '" title="' + esc(f.title) + '"></iframe>';
@@ -710,8 +709,7 @@
           '<h1>' + esc(f.title) + '</h1>' + (f.description ? '<p class="file-desc">' + esc(f.description) + '</p>' : '') +
           '<dl class="details">' +
             (f.is_book ? '<dt>Autore</dt><dd>' + (f.book_author ? esc(f.book_author) : '<span class="muted">non indicato</span>') + '</dd>' +
-              (f.book_edition ? '<dt>Edizione</dt><dd>' + esc(f.book_edition) + '</dd>' : '') +
-              (isAdmin() ? '<dt>Autorizzazione</dt><dd>' + (bookNote ? esc(bookNote) : '<span class="muted">non indicata</span>') + ' <span class="muted small">(solo admin)</span></dd>' : '') : '') +
+              (f.book_edition ? '<dt>Edizione</dt><dd>' + esc(f.book_edition) + '</dd>' : '') : '') +
             '<dt>Corso</dt><dd><a href="#/corso/' + f.course_id + '">' + esc(f.course ? f.course.name : '') + '</a></dd>' +
             '<dt>Cartella</dt><dd>' + (f.folder ? '<a href="#/corso/' + f.course_id + '?cartella=' + encodeURIComponent(topFolder(f)) + '">' + esc(f.folder) + '</a>' : '<span class="muted">nessuna</span>') +
               (mine || isAdmin() ? ' <button class="link-btn" type="button" data-action="set-folder" data-id="' + f.id + '" data-folder="' + esc(f.folder || '') + '">cambia</button>' : '') + '</dd>' +
@@ -816,7 +814,7 @@
       '<a class="btn btn-ghost" href="#/admin/libri">' + icon('search') + 'Cerca libri nei corsi</a></div>' : '';
     render('books',
       '<div class="page-head"><div><p class="eyebrow">Biblioteca</p><h1>Libri</h1>' +
-        '<p class="muted">I libri di testo dei corsi, messi a disposizione con il permesso di autori e docenti.</p></div>' + adminBar + '</div>' +
+        '<p class="muted">I libri di testo dei corsi, messi a disposizione dai docenti.</p></div>' + adminBar + '</div>' +
       '<form class="filter-bar" data-form="filter-books"><div class="input-ic grow">' + icon('search') +
         '<input type="search" name="q" value="' + esc(params.get('q') || '') + '" placeholder="Cerca per titolo, autore o corso"></div>' +
         '<button class="btn btn-ghost" type="submit">Cerca</button></form>' +
@@ -912,8 +910,7 @@
       '<div class="page-head"><div><p class="eyebrow">Amministrazione</p><h1>Cerca libri nei corsi</h1>' +
         '<p class="muted">I file spuntati vengono spostati nella sezione Libri (e tolti dai materiali del corso); i doppioni spuntati vengono eliminati.</p></div></div>' +
       '<form data-form="book-sort">' + dupHtml + moveHtml +
-        '<section class="panel">' + input('Autorizzazione per i libri spostati (visibile solo agli admin)', 'note', '', 'maxlength="500" placeholder="es. Autorizzati dai docenti, email del 3/12"') +
-          '<p class="small muted">Autore ed edizione si possono aggiungere dopo, dalla pagina di ogni libro.</p>' +
+        '<section class="panel"><p class="small muted">Autore ed edizione si possono aggiungere dopo, dalla pagina di ogni libro.</p>' +
           '<p class="small" data-sort-progress></p>' +
           '<button class="btn btn-primary" type="submit">' + icon('check') + 'Applica</button></section>' +
       '</form>', 'Cerca libri nei corsi');
@@ -923,20 +920,19 @@
     var move = pick('move'), del = pick('delete');
     if (!move.length && !del.length) return toast('Non hai spuntato nessun file.', 'error');
     if (!confirm('Spostare ' + move.length + ' file nella sezione Libri ed eliminare ' + del.length + ' doppioni? L\'eliminazione è definitiva.')) return;
-    var note = form.note.value;
     var out = form.querySelector('[data-sort-progress]');
     var btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
     var done = 0, errors = [];
     var step = function () { out.textContent = 'In corso… ' + done + ' di ' + (move.length + del.length); };
     for (var i = 0; i < move.length; i++) {
-      try { await Api.setBook(move[i], true, { note: note }); } catch (e) { errors.push((fileCache[move[i]] || {}).title + ': ' + e.message); }
+      try { await Api.setBook(move[i], true); } catch (e) { errors.push((fileCache[move[i]] || {}).title + ': ' + e.message); }
       done++; step();
     }
     for (var j = 0; j < del.length; j++) {
       var f = fileCache[del[j]];
       // prima diventa libro (così chi l'aveva caricato non perde punti), poi si elimina
-      try { await Api.setBook(del[j], true, { note: note }); await Api.deleteFile(f); } catch (e) { errors.push((f || {}).title + ': ' + e.message); }
+      try { await Api.setBook(del[j], true); await Api.deleteFile(f); } catch (e) { errors.push((f || {}).title + ': ' + e.message); }
       done++; step();
     }
     if (errors.length) { out.textContent = 'Completato con ' + errors.length + ' errori: ' + errors.join(' · '); btn.disabled = false; return; }
@@ -964,7 +960,6 @@
           input('Titolo *', 'title', '', 'required maxlength="200" placeholder="es. Chimica generale"') +
           '<div class="form-row">' + input('Autore', 'author', '', 'maxlength="200" placeholder="es. P. Atkins, L. Jones"') +
             input('Edizione', 'edition', '', 'maxlength="60" placeholder="es. 5a ed., Zanichelli 2018"') + '</div>' +
-          input('Autorizzazione (visibile solo agli admin) *', 'note', '', 'required maxlength="500" placeholder="es. Prof. Rossi, email del 3/12"') +
           '<label class="dropzone" data-dropzone><input type="file" name="files" accept=".pdf,.epub,.djvu,.doc,.docx" data-file-input>' + icon('upload') +
             '<strong>Scegli il file del libro</strong><span>PDF consigliato · max ' + CFG.maxUploadMb + ' MB</span></label>' +
           '<ul class="selected-files" data-selected></ul>' +
@@ -998,7 +993,7 @@
         bar.style.width = Math.round(p * 100) + '%';
         label.textContent = p < 1 ? Math.round(p * 100) + '%' : 'Salvataggio…';
       });
-      await Api.setBook(up.id, true, { author: form.author.value, edition: form.edition.value, note: form.note.value });
+      await Api.setBook(up.id, true, { author: form.author.value, edition: form.edition.value });
       toast('Libro «' + form.title.value.trim() + '» aggiunto.');
       go('#/file/' + up.id);
     } catch (err) { btn.disabled = false; fail(err); }
@@ -1604,12 +1599,10 @@
       }
       case 'edit-book': {
         var bf = fileCache[id] || await Api.getFile(Number(id));
-        var notes = await Api.bookNotes().catch(function () { return {}; });
         openModal(bf.is_book ? 'Dati del libro' : 'Sposta nella sezione Libri',
           '<p class="muted small">«' + esc(bf.title) + '» non comparirà più tra i materiali del corso, ma nella sezione Libri e nel riquadro «Libri del corso».</p>' +
           input('Autore', 'author', bf.book_author, 'maxlength="200" placeholder="es. P. Atkins, L. Jones"') +
-          input('Edizione', 'edition', bf.book_edition, 'maxlength="60" placeholder="es. 5a edizione, Zanichelli 2018"') +
-          input('Autorizzazione (visibile solo agli admin)', 'note', notes[bf.id] || '', 'maxlength="500" placeholder="es. Prof. Rossi, email del 3/12"'),
+          input('Edizione', 'edition', bf.book_edition, 'maxlength="60" placeholder="es. 5a edizione, Zanichelli 2018"'),
           function (data) { return Api.setBook(bf.id, true, data); });
         return;
       }
