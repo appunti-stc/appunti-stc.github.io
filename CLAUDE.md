@@ -68,7 +68,8 @@ Professori (dati nel DB, modificabili dagli admin); **sezione Libri** (`#/libri`
 `files.is_book` (+ `book_author`, `book_edition`), gestiti solo dagli admin con l'RPC `set_book`; non compaiono tra i materiali ma
 nella pagina Libri e nel riquadro «Libri del corso»; autorizzazione in `book_notes` (solo admin); mai eliminati dalla pulizia;
 nessuna penalità se si elimina un libro; tetto `books_quota_bytes` (3 GB, `book_space()`); cernita dei file che sembrano libri
-e dei doppioni in `#/admin/libri` (`bookScore`, `bookDuplicates` in app.js), nuovi libri da `#/libri/nuovo`; firma "Fatto con ♥ da Aleksey Symonenko".
+e dei doppioni in `#/admin/libri` (`bookScore`, `bookDuplicates` in app.js), nuovi libri da `#/libri/nuovo`; feste (`season()` in app.js: a dicembre cappello sul logo e neve nella Dashboard; 1–30 gennaio pop-up "Buon <anno>"
+una volta per persona/dispositivo, chiave localStorage `auguri-<anno>:<id>`, dopo l'eventuale tour); firma "Fatto con ♥ da Aleksey Symonenko".
 Studenti: vedono tutto, caricano, creano corsi, segnalano. Admin: modificano/eliminano tutto,
 gestiscono ruoli, sospensioni, contenuti delle pagine. Il primo utente è diventato admin.
 

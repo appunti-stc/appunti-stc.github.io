@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261204a';
+  var VERSION = '20261204b';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -88,7 +88,7 @@
       (Api.demo ? '<div class="demo-bar">Modalità anteprima: i dati sono di esempio e restano solo su questo dispositivo.</div>' : '') +
       '<aside class="sidebar" id="sidebar">' +
         '<a class="brand" href="#/">' +
-          '<svg class="brand-crest"><use href="#i-crest"/></svg>' +
+          crestLogo() +
           '<span class="brand-text"><strong>' + esc(CFG.platformName) + '</strong><small>' + esc(CFG.universityName) + '</small></span>' +
         '</a>' +
         '<nav class="nav">' +
@@ -372,7 +372,7 @@
     root.innerHTML = '' +
       '<div class="login-grid">' +
         '<section class="login-hero"><div class="hero-pattern" aria-hidden="true"></div>' +
-          '<a class="brand brand-lg" href="#/"><svg class="brand-crest"><use href="#i-crest"/></svg>' +
+          '<a class="brand brand-lg" href="#/">' + crestLogo() +
             '<span class="brand-text"><strong>' + esc(CFG.platformName) + '</strong><small>' + esc(CFG.universityName) + '</small></span></a>' +
           '<div class="hero-copy"><p class="eyebrow">Piattaforma didattica</p>' +
             '<h1>Tutti i materiali dei tuoi corsi, in un unico luogo.</h1>' +
@@ -421,7 +421,7 @@
     });
     var first = String(state.user.name).split(' ')[0];
     render('home',
-      '<section class="welcome"><div><p class="eyebrow">Bentornato/a</p><h1>' + esc(first) + ', cosa studiamo oggi?</h1>' +
+      '<section class="welcome">' + snowfall() + '<div><p class="eyebrow">Bentornato/a</p><h1>' + esc(first) + ', cosa studiamo oggi?</h1>' +
         '<p class="muted">Consulta i materiali dei corsi o condividi i tuoi appunti con i colleghi.</p></div>' +
         '<div class="welcome-actions"><a class="btn btn-primary" href="#/corsi">' + icon('book') + 'Sfoglia i corsi</a>' +
         '<a class="btn btn-ghost" href="#/nuovo-corso">' + icon('plus') + 'Nuovo corso</a></div></section>' +
@@ -2113,9 +2113,57 @@
   }
 
   // Tour di benvenuto al primo accesso dell'account
-  function startTour() {
+  function startTour(after) {
     if (!window.Tour || window.Tour.running() || !state.user) return;
-    window.Tour.start({ name: state.user.name, onDone: function () { Api.tourDone(); } });
+    window.Tour.start({ name: state.user.name, onDone: function () { Api.tourDone(); if (typeof after === 'function') after(); } });
+  }
+
+  // ---- Feste ----------------------------------------------------------------------------
+  // Dicembre: cappello di Natale sul logo e un po' di neve nella Dashboard.
+  // 1–30 gennaio: alla prima apertura del nuovo anno, un messaggio di auguri (una volta per persona e dispositivo).
+  function season() {
+    var d = new Date();
+    if (d.getMonth() === 11) return 'xmas';
+    if (d.getMonth() === 0 && d.getDate() <= 30) return 'newyear';
+    return '';
+  }
+  function crestLogo() {
+    return '<span class="brand-logo"><svg class="brand-crest"><use href="#i-crest"/></svg>' +
+      (season() === 'xmas' ? '<svg class="xmas-hat" aria-hidden="true"><use href="#i-hat"/></svg>' : '') + '</span>';
+  }
+  function snowfall() {
+    if (season() !== 'xmas') return '';
+    var flakes = '';
+    for (var i = 0; i < 14; i++) flakes += '<i>' + (i % 3 ? '•' : '❄') + '</i>';
+    return '<div class="snow" aria-hidden="true">' + flakes + '</div>';
+  }
+  function maybeNewYear() {
+    if (season() !== 'newyear' || !state.user) return;
+    var year = new Date().getFullYear();
+    var key = 'auguri-' + year + ':' + state.user.id;
+    try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch (e) { return; }
+    closeModal();
+    var wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop newyear';
+    wrap.innerHTML = '<div class="modal panel ny-card" role="dialog" aria-modal="true" aria-labelledby="ny-title">' +
+      '<div class="ny-emoji" aria-hidden="true">🎆</div>' +
+      '<h2 id="ny-title">Buon ' + year + ', ' + esc(String(state.user.name).split(' ')[0]) + '!</h2>' +
+      '<p>Grazie per far crescere ' + esc(CFG.platformName) + ': ogni appunto condiviso aiuta qualcuno.</p>' +
+      '<p>In bocca al lupo per la sessione d\'esami! 🍀</p>' +
+      '<button class="btn btn-primary" type="button" data-action="close-modal">Grazie, si comincia!</button></div>' +
+      '<div class="tour-confetti" aria-hidden="true"></div>';
+    document.body.appendChild(wrap);
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      var box = wrap.querySelector('.tour-confetti'), html = '';
+      for (var k = 0; k < 48; k++) html += '<i class="c' + (k % 5 + 1) + '"></i>';
+      box.innerHTML = html;
+      box.querySelectorAll('i').forEach(function (n) {
+        n.style.left = (3 + Math.random() * 94) + '%';
+        n.style.animationDelay = (Math.random() * 0.6) + 's';
+      });
+    }
+    var btn = wrap.querySelector('button');
+    if (btn) btn.focus({ preventScroll: true });
   }
   // Dati personali: ultima visita (badge "Nuovo") e corsi preferiti
   async function loadPersonal() {
@@ -2156,7 +2204,11 @@
   }
 
   function maybeTour() {
-    Api.tourPending().then(function (pending) { if (pending) setTimeout(startTour, 700); }, function () {});
+    // il tour per i nuovi iscritti viene prima; gli auguri dopo
+    Api.tourPending().then(function (pending) {
+      if (pending) setTimeout(function () { startTour(maybeNewYear); }, 700);
+      else setTimeout(maybeNewYear, 600);
+    }, function () { setTimeout(maybeNewYear, 600); });
   }
 
   // ---- Avvio -------------------------------------------------------------------------

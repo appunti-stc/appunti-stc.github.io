@@ -1136,3 +1136,31 @@ img, video { color-scheme: normal; }
   .book-spine { width: 36px; height: 48px; }
 }
 .panel-head h2 > svg:first-child { margin-right: 8px; vertical-align: -3px; color: var(--primary); }
+
+/* ---------- Feste: Natale (dicembre) e auguri di buon anno (gennaio) ---------- */
+.brand-logo { position: relative; display: inline-flex; flex: none; }
+.xmas-hat { position: absolute; width: 28px; height: 28px; top: -13px; left: -10px; transform: rotate(-20deg); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .25)); }
+.brand-lg .xmas-hat { width: 36px; height: 36px; top: -17px; left: -13px; }
+.welcome > .snow { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.snow i { position: absolute; top: -14px; color: rgba(255, 255, 255, .8); font-style: normal; font-size: 9px; line-height: 1; animation: snow-fall 11s linear infinite; }
+.snow i:nth-child(3n+1) { font-size: 12px; color: rgba(255, 255, 255, .55); }
+.snow i:nth-child(1) { left: 4%; animation-delay: -1s; }   .snow i:nth-child(2) { left: 11%; animation-delay: -7s; animation-duration: 13s; }
+.snow i:nth-child(3) { left: 18%; animation-delay: -3s; }  .snow i:nth-child(4) { left: 26%; animation-delay: -9s; animation-duration: 9s; }
+.snow i:nth-child(5) { left: 33%; animation-delay: -5s; }  .snow i:nth-child(6) { left: 41%; animation-delay: -2s; animation-duration: 14s; }
+.snow i:nth-child(7) { left: 48%; animation-delay: -8s; }  .snow i:nth-child(8) { left: 56%; animation-delay: -4s; animation-duration: 10s; }
+.snow i:nth-child(9) { left: 63%; animation-delay: -10s; } .snow i:nth-child(10) { left: 70%; animation-delay: -6s; animation-duration: 12s; }
+.snow i:nth-child(11) { left: 77%; animation-delay: -1.5s; } .snow i:nth-child(12) { left: 84%; animation-delay: -7.5s; animation-duration: 15s; }
+.snow i:nth-child(13) { left: 90%; animation-delay: -3.5s; } .snow i:nth-child(14) { left: 96%; animation-delay: -9.5s; animation-duration: 11s; }
+@keyframes snow-fall { 0% { transform: translate(0, 0); } 50% { transform: translate(8px, 170px); } 100% { transform: translate(-4px, 340px); } }
+.newyear .ny-card { text-align: center; max-width: 400px; padding: 30px 26px 24px; position: relative; z-index: 1; animation: ny-in .45s cubic-bezier(.2, .9, .3, 1.3); }
+.ny-emoji { font-size: 3.4rem; line-height: 1; margin-bottom: 10px; animation: ny-pop 1.2s ease-in-out .3s 2; }
+.ny-card h2 { font-size: 1.6rem; margin-bottom: 8px; }
+.ny-card p { color: var(--ink-2); }
+.ny-card .btn { margin-top: 14px; }
+.newyear .tour-confetti { z-index: 2; }
+@keyframes ny-in { from { opacity: 0; transform: translateY(16px) scale(.94); } }
+@keyframes ny-pop { 50% { transform: scale(1.18) rotate(-6deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .snow { display: none; }
+  .newyear .ny-card, .ny-emoji { animation: none; }
+}
