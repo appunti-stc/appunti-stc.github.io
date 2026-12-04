@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261204b';
+  var VERSION = '20261204c';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -1207,9 +1207,9 @@
       other > 0 ? ' Altri <strong>' + bytes(other) + '</strong> sono sull\'archivio di Supabase (file caricati prima di B2, limite 1 GB).' : '');
     if (u.r2) html += storageBlock('Registrazioni audio e video · Cloudflare R2', u.r2.used, u.r2.quota, previewR2);
     return html + '<p class="small muted">Quando un archivio è pieno e serve spazio per un nuovo file, vengono eliminati in automatico ' +
-      'solo i file meno aperti di quell\'archivio: per i documenti si contano le aperture dell\'ultimo anno e mezzo, ' +
-      'per le registrazioni dell\'ultimo anno. Mai eliminati i file caricati da meno di 14 giorni, quelli importati dal Drive ' +
-      'nei primi 6 mesi e quelli protetti 📌.</p></section>';
+      'solo i file di quell\'archivio con meno aperture <strong>in rapporto al tempo passato sul sito</strong> ' +
+      '(per i documenti si conta l\'ultimo anno e mezzo, per le registrazioni l\'ultimo anno): così un file nuovo non è svantaggiato. ' +
+      'Mai eliminati i file caricati da meno di 14 giorni, i libri e i file protetti 📌.</p></section>';
   }
 
   // Ponte Cloudflare per i download da Backblaze (config.js → downloadProxy) e avviso agli studenti

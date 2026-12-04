@@ -166,7 +166,7 @@ insert into public.app_settings (key, value) values
   ('evict_window_days_docs', '548'),   -- documenti (PDF, appunti, foto…): aperture contate nell'ultimo anno e mezzo
   ('r2_quota_bytes', '8589934592'),    -- 8 GB: margine di 2 GB sotto i 10 GB gratuiti di Cloudflare R2 (nessun costo
                                        --   anche quando il robot scompatta uno ZIP e per un momento esistono entrambi)
-  ('import_grace_days', '183'),        -- i file importati dal Drive sono protetti per 6 mesi
+  ('import_grace_days', '0'),          -- protezione dei file importati dal Drive (tolta: valgono come gli altri)
   ('import_points_per_file', '10'),    -- punti per ogni file importato…
   ('import_points_cap', '0'),          -- …fino a un massimo per persona (0 = nessun tetto)
   ('import_max_mb', '3000'),           -- dimensione massima di un file importato (gli ZIP vengono poi scompattati)
@@ -530,20 +530,24 @@ end $$;
 -- File eliminabili automaticamente da un archivio, dal meno utile al più utile.
 -- Aperture contate nell'ultimo anno per le registrazioni, nell'ultimo anno e mezzo per i documenti.
 drop function if exists public.b2_eviction_order();
+-- Ordine: prima i file con meno aperture AL GIORNO da quando sono sul sito (caricamento o importazione),
+-- così un file nuovo non è svantaggiato rispetto a uno che ha avuto più tempo per essere aperto.
+-- Aperture contate nell'ultimo anno per le registrazioni, nell'ultimo anno e mezzo per i documenti
+-- (e il tempo sul sito al massimo uguale a quella finestra, almeno 14 giorni).
 create or replace function public.storage_eviction_order(st text)
 returns table(file_id bigint, file_title text, bytes bigint, opens bigint, last_activity timestamptz, path text, version text)
 language sql stable security definer set search_path = public as $$
-  select f.id, f.title, f.size,
-         (select count(*) from file_opens o
-           where o.file_id = f.id and o.day > current_date - (case when f.kind in ('audio', 'video')
-             then public.setting_int('evict_window_days', 365) else public.setting_int('evict_window_days_docs', 548) end)::int),
-         coalesce(f.last_opened_at, f.created_at),
-         f.storage_path, f.storage_version
+  select f.id, f.title, f.size, o.opens, coalesce(f.last_opened_at, f.created_at), f.storage_path, f.storage_version
   from files f
+  cross join lateral (select (case when f.kind in ('audio', 'video') then public.setting_int('evict_window_days', 365)
+                                   else public.setting_int('evict_window_days_docs', 548) end)::int as win) w
+  cross join lateral (select count(*) as opens from file_opens fo where fo.file_id = f.id and fo.day > current_date - w.win) o
   where f.storage = st and not f.pinned and not f.is_book  -- i libri non vengono mai eliminati in automatico
     and f.created_at < now() - make_interval(days => public.setting_int('evict_grace_days', 14)::int)
-    and (f.imported_at is null or f.imported_at < now() - make_interval(days => public.setting_int('import_grace_days', 183)::int))
-  order by 4 asc, 5 asc, f.id asc
+    and (f.imported_at is null or f.imported_at < now() - make_interval(days => public.setting_int('import_grace_days', 0)::int))
+  order by o.opens::numeric / greatest(14, least(w.win,
+             extract(epoch from now() - coalesce(f.imported_at, f.created_at)) / 86400)) asc,
+           5 asc, f.id asc
 $$;
 revoke execute on function public.storage_eviction_order(text) from public, anon, authenticated;
 
@@ -759,6 +763,8 @@ create policy "note libri: solo admin" on public.book_notes
   for select to authenticated using (public.is_admin());
 revoke insert, update, delete on public.book_notes from anon, authenticated;
 grant select on public.book_notes to authenticated;
+
+update app_settings set value = '0' where key = 'import_grace_days' and value = '183';
 
 insert into app_settings (key, value) values ('books_quota_bytes', '3221225472')  -- 3 GB per i libri
 on conflict (key) do nothing;

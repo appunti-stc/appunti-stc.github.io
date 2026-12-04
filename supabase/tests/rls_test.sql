@@ -359,13 +359,25 @@ select pg_temp.expect((select imported_at is null and drive_id is null and needs
 select pg_temp.expect((select author_name is null from files where title = 'Finto'), 'studente: non può inventare un nome d''autore');
 -- Pulizia: file importati protetti per 6 mesi; registrazioni e documenti con finestre diverse; archivi separati
 update files set created_at = now() - interval '800 days' where drive_id in ('d1', 'n1') or title = 'Finto';
-select pg_temp.expect(not exists (select 1 from storage_eviction_order('b2') where file_id = (select id from files where drive_id = 'd1')), 'file importato da poco: protetto');
+select pg_temp.expect(exists (select 1 from storage_eviction_order('b2') where file_id = (select id from files where drive_id = 'd1')), 'file importati dal Drive: nessuna protezione di 6 mesi');
 update files set imported_at = now() - interval '200 days' where drive_id in ('d1', 'n1');
 select pg_temp.expect(exists (select 1 from storage_eviction_order('b2') where file_id = (select id from files where drive_id = 'd1')), 'dopo 6 mesi il file importato è eliminabile');
 select pg_temp.expect(not exists (select 1 from storage_eviction_order('b2') where file_id = (select id from files where drive_id = 'n1')), 'ogni archivio libera spazio solo tra i suoi file');
 insert into file_opens (file_id, user_id, day) select id, '00000000-0000-0000-0000-00000000000a', current_date - 400 from files where drive_id in ('d1', 'n1');
 select pg_temp.expect((select opens from storage_eviction_order('b2') where file_id = (select id from files where drive_id = 'd1')) = 1, 'documenti: aperture contate per un anno e mezzo');
 select pg_temp.expect((select opens from storage_eviction_order('r2') where file_id = (select id from files where drive_id = 'n1')) = 1, 'registrazioni: aperture contate per un anno (quella di 400 giorni fa no)');
+-- Ordine: aperture in rapporto al tempo sul sito (un file nuovo non è svantaggiato)
+insert into files (course_id, title, original_name, storage_path, storage, mime, kind, size) values
+  ((select id from courses limit 1), 'Rapporto vecchio', 'rv.pdf', '00000000-0000-0000-0000-00000000000b/rv.pdf', 'b2', 'application/pdf', 'pdf', 1),
+  ((select id from courses limit 1), 'Rapporto nuovo', 'rn.pdf', '00000000-0000-0000-0000-00000000000b/rn.pdf', 'b2', 'application/pdf', 'pdf', 1);
+update files set created_at = now() - interval '300 days' where title = 'Rapporto vecchio';  -- 3 aperture in 300 giorni
+update files set created_at = now() - interval '20 days' where title = 'Rapporto nuovo';     -- 1 apertura in 20 giorni
+insert into file_opens (file_id, user_id, day) select f.id, u.id, current_date - 5 from files f
+  cross join (select id from profiles order by id limit 3) u where f.title = 'Rapporto vecchio';
+insert into file_opens (file_id, user_id, day) select id, '00000000-0000-0000-0000-00000000000a', current_date - 5 from files where title = 'Rapporto nuovo';
+select pg_temp.expect((select array_agg(file_title order by rn) from (select file_title, row_number() over () rn from storage_eviction_order('b2')) x
+  where file_title like 'Rapporto%') = array['Rapporto vecchio', 'Rapporto nuovo'], 'più aperture ma in più tempo: il file vecchio va via prima del nuovo');
+delete from files where title like 'Rapporto%';
 -- Robot
 set role anon;
 select pg_temp.expect_error($q$select * from robot_pending('sbagliato-sbagliato-sbagliato-sbagliato')$q$, 'robot: codice sbagliato rifiutato');
