@@ -66,7 +66,8 @@ pulsante ☾/☀ (`docs/js/theme.js`, `html[data-theme]`, salvato in localStorag
 nessun elemento più largo dello schermo, campi a 16px per evitare lo zoom di iOS, corsi su 2 colonne); pagine Rappresentanti e
 Professori (dati nel DB, modificabili dagli admin); **sezione Libri** (`#/libri`): i libri sono file del loro corso con
 `files.is_book` (+ `book_author`, `book_edition`), gestiti solo dagli admin con l'RPC `set_book`; non compaiono tra i materiali ma
-nella pagina Libri e nel riquadro «Libri del corso» (niente campo autorizzazione nel sito: libri tutti autorizzati dai docenti); mai eliminati dalla pulizia;
+nella pagina Libri e nel riquadro «Libri del corso»; un libro può comparire anche in altri corsi (`book_links`,
+RPC `set_book_courses`, caselle «Compare anche in» nei moduli; `course_ids` in `listBooks`) (niente campo autorizzazione nel sito: libri tutti autorizzati dai docenti); mai eliminati dalla pulizia;
 i libri sono **anonimi e fuori classifica**: `set_book` chiama `book_strip` (toglie uploaded_by/author_name e i punti
 +10/+5 per visitatore/+3 per voto, o i crediti Drive in attesa; tutto salvato in `book_notes` per `book_restore`); nessuna penalità se si elimina un libro; tetto `books_quota_bytes` (3 GB, `book_space()`); cernita dei file che sembrano libri
 e dei doppioni in `#/admin/libri` (`bookScore`, `bookDuplicates` in app.js), nuovi libri da `#/libri/nuovo`; feste (`season()` in app.js: a dicembre cappello sul logo e neve nella Dashboard; 1–30 gennaio pop-up "Buon <anno>"

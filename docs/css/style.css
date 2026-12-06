@@ -1164,3 +1164,13 @@ img, video { color-scheme: normal; }
   .snow { display: none; }
   .newyear .ny-card, .ny-emoji { animation: none; }
 }
+
+/* ---------- Libri in più corsi ---------- */
+.course-checks { max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 6px 0 12px; background: var(--surface); }
+.course-checks label { display: flex; align-items: center; gap: 8px; padding: 5px 2px; font-weight: 500; font-size: .9rem; cursor: pointer; }
+.course-checks input { width: 17px; height: 17px; flex: none; accent-color: var(--primary); }
+.checks-head { margin: 8px 0 2px; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.checks-head:first-child { margin-top: 2px; }
+.also-box { margin: 4px 0 12px; }
+.also-box summary { cursor: pointer; font-weight: 600; font-size: .9rem; padding: 4px 0; }
+.field-label { margin: 10px 0 0; font-weight: 600; font-size: .9rem; }

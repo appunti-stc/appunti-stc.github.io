@@ -519,6 +519,9 @@ select pg_temp.expect((select points from profiles where email = 'n.cognome@camp
   and (select upload_count from profiles where email = 'n.cognome@campus.unimib.it') = current_setting('test.ub')::int - 1, 'un libro non conta in classifica (punti e caricamenti tolti)');
 select pg_temp.expect((select is_book and book_author = 'P. Atkins' and book_edition = '10a ed.' from files where title = 'Furbo'), 'admin sposta un file tra i libri');
 select pg_temp.expect((select count(*) from book_notes) = 1, 'admin vede chi ha autorizzato');
+insert into courses (name) values ('Corso libro 2');
+select set_book_courses((select id from files where title = 'Furbo'), array[(select id from courses where name = 'Corso libro 2'), (select course_id from files where title = 'Furbo')]);
+select pg_temp.expect((select count(*) from book_links where file_id = (select id from files where title = 'Furbo')) = 1, 'libro anche in un altro corso (il corso principale non si ripete)');
 select pg_temp.expect((book_space() ->> 'used')::bigint >= 1 and (book_space() ->> 'quota')::bigint = 3221225472, 'spazio dei libri e tetto di 3 GB');
 reset role;
 select pg_temp.expect(not exists (select 1 from storage_eviction_order('supabase') where file_id = (select id from files where title = 'Furbo')), 'i libri non vengono eliminati in automatico');
@@ -526,6 +529,9 @@ set role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000b","email":"n.cognome@campus.unimib.it"}', false);
 select pg_temp.expect((select count(*) from book_notes) = 0, 'studenti non vedono le autorizzazioni');
 select pg_temp.expect((select is_book from files where title = 'Furbo'), 'studenti vedono i libri');
+select pg_temp.expect((select count(*) from book_links) = 1, 'studenti vedono in quali corsi compare un libro');
+select pg_temp.expect_error($q$select set_book_courses((select id from files where title = 'Furbo'), '{}')$q$, 'solo gli admin cambiano i corsi di un libro');
+select pg_temp.expect_error($q$insert into book_links (file_id, course_id) select id, (select id from courses where name = 'Corso extra') from files where title = 'Furbo'$q$, 'studenti non aggiungono corsi ai libri');
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","email":"admin.uno@campus.unimib.it"}', false);
 select set_config('test.p', (select points from profiles where email = 'n.cognome@campus.unimib.it')::text, false);
 delete from files where title = 'Furbo';
@@ -560,6 +566,7 @@ delete from import_credits where email = 'autore.drive@campus.unimib.it';
 set role authenticated;
 reset role;
 delete from courses where name = 'Corso extra';
+delete from courses where name = 'Corso libro 2';
 
 -- ===== Docenti =====
 select pg_temp.expect((select count(*) from professors) = 62, 'elenco docenti caricato una sola volta (62)');

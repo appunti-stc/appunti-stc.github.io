@@ -861,6 +861,7 @@ begin
       updated_by = excluded.updated_by, updated_at = now();
   elsif v_was then
     perform public.book_restore(fid);
+    delete from book_links where file_id = fid;   -- tornato tra i materiali: solo nel suo corso
   end if;
   insert into audit_log (user_id, action, details)
   values (auth.uid(), case when on_off then 'libro_aggiunto' else 'libro_tolto' end, v_title);
@@ -872,6 +873,31 @@ do $$ declare r record; begin
            or exists (select 1 from public.import_pending p where p.file_id = files.id)) loop
     perform public.book_strip(r.id);
   end loop;
+end $$;
+
+-- Un libro può comparire anche in altri corsi (es. lo stesso manuale per CF1 e CF2), senza copiare il file
+create table if not exists public.book_links (
+  file_id   bigint not null references public.files(id) on delete cascade,
+  course_id bigint not null references public.courses(id) on delete cascade,
+  primary key (file_id, course_id)
+);
+create index if not exists book_links_course_idx on public.book_links(course_id);
+alter table public.book_links enable row level security;
+drop policy if exists "libri in altri corsi: lettura studenti" on public.book_links;
+create policy "libri in altri corsi: lettura studenti" on public.book_links
+  for select to authenticated using (public.is_campus());
+revoke insert, update, delete on public.book_links from anon, authenticated;
+grant select on public.book_links to authenticated;
+
+create or replace function public.set_book_courses(fid bigint, course_ids bigint[])
+returns void language plpgsql volatile security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Solo gli amministratori gestiscono i libri'; end if;
+  if not exists (select 1 from files where id = fid and is_book) then raise exception 'Il file non è un libro'; end if;
+  delete from book_links where file_id = fid;
+  insert into book_links (file_id, course_id)
+  select distinct fid, c.id from courses c
+  where c.id = any(coalesce(course_ids, '{}')) and c.id <> (select course_id from files where id = fid);
 end $$;
 
 -- Spazio usato dai libri e tetto (per il modulo "Aggiungi libro")

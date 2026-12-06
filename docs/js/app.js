@@ -4,7 +4,7 @@
 
   // Versione del sito: deve coincidere con data-v in index.html. Se Safari ha in
   // memoria una pagina principale vecchia, la ricarichiamo (una volta) aggirando la cache.
-  var VERSION = '20261204f';
+  var VERSION = '20261206a';
   if (document.documentElement.getAttribute('data-v') !== VERSION) {
     var tried = false;
     try { tried = sessionStorage.getItem('reload-v') === VERSION; sessionStorage.setItem('reload-v', VERSION); } catch (e) { /* ignora */ }
@@ -571,7 +571,7 @@
     var lists = await Promise.all((everyAA ? members : [course]).map(function (c) { return Api.listFiles({ courseId: c.id }); }));
     // i libri del corso (di tutti gli anni accademici) stanno nella sezione Libri, non tra i materiali
     var groupBooks = (await Api.listBooks().catch(function () { return []; }))
-      .filter(function (b) { return group.ids.indexOf(b.course_id) >= 0; });
+      .filter(function (b) { return (b.course_ids || [b.course_id]).some(function (id) { return group.ids.indexOf(id) >= 0; }); });
     var all = [].concat.apply([], lists).filter(function (f) { return !f.is_book; });
     if (everyAA) {
       var aaOf = {};
@@ -693,6 +693,16 @@
     }
     var mine = f.uploaded_by === state.user.id;
     var voted = mine ? false : (await Api.myVotes([f.id]).catch(function () { return []; })).indexOf(f.id) >= 0;
+    // libro: gli altri corsi in cui compare
+    var alsoIn = [];
+    if (f.is_book) {
+      var lk = await Promise.all([Api.bookCourseIds(f.id).catch(function () { return []; }), Api.listCourses().catch(function () { return []; })]);
+      if (lk[0].length) {
+        groupCourses(lk[1]).forEach(function (g) {
+          if (g.ids.indexOf(f.course_id) < 0 && g.ids.some(function (cid) { return lk[0].indexOf(cid) >= 0; })) alsoIn.push(g);
+        });
+      }
+    }
     var viewer;
     if (notice) viewer = '<div class="no-preview files-notice">' + icon('alert') + '<h2>File momentaneamente non disponibile</h2><p>' + esc(notice) + '</p></div>';
     else if (f.kind === 'pdf') viewer = '<iframe src="' + esc(url) + '" title="' + esc(f.title) + '"></iframe>';
@@ -710,7 +720,8 @@
           '<dl class="details">' +
             (f.is_book ? '<dt>Autore</dt><dd>' + (f.book_author ? esc(f.book_author) : '<span class="muted">non indicato</span>') + '</dd>' +
               (f.book_edition ? '<dt>Edizione</dt><dd>' + esc(f.book_edition) + '</dd>' : '') : '') +
-            '<dt>Corso</dt><dd><a href="#/corso/' + f.course_id + '">' + esc(f.course ? f.course.name : '') + '</a></dd>' +
+            '<dt>' + (alsoIn.length ? 'Corsi' : 'Corso') + '</dt><dd><a href="#/corso/' + f.course_id + '">' + esc(f.course ? f.course.name : '') + '</a>' +
+              alsoIn.map(function (g) { return ', <a href="#/corso/' + g.id + '">' + esc(g.name) + '</a>'; }).join('') + '</dd>' +
             '<dt>Cartella</dt><dd>' + (f.folder ? '<a href="#/corso/' + f.course_id + '?cartella=' + encodeURIComponent(topFolder(f)) + '">' + esc(f.folder) + '</a>' : '<span class="muted">nessuna</span>') +
               (mine || isAdmin() ? ' <button class="link-btn" type="button" data-action="set-folder" data-id="' + f.id + '" data-folder="' + esc(f.folder || '') + '">cambia</button>' : '') + '</dd>' +
             '<dt>Nome file</dt><dd class="break">' + esc(f.original_name) + '</dd>' +
@@ -787,6 +798,24 @@
       '<div class="book-grid">' + books.map(bookCard).join('') + '</div></section>';
   }
 
+  // Elenco dei corsi con caselle (per «compare anche in»): un riquadro per insegnamento, per laurea e anno
+  function courseChecks(groups, checkedIds, skipIds) {
+    var rank = function (g) { return (g.degree === 'triennale' ? 0 : g.degree === 'magistrale' ? 10 : 20) + (Number(g.study_year) || 9); };
+    var list = groups.filter(function (g) { return !g.ids.some(function (id) { return (skipIds || []).indexOf(id) >= 0; }); })
+      .sort(function (a, b) { return rank(a) - rank(b) || a.name.localeCompare(b.name, 'it'); });
+    var last = null;
+    return '<div class="course-checks">' + list.map(function (g) {
+      var head = placementLabel(placementOf(g));
+      var on = g.ids.some(function (id) { return (checkedIds || []).indexOf(id) >= 0; });
+      var h = head !== last ? '<p class="checks-head">' + esc(head) + '</p>' : '';
+      last = head;
+      return h + '<label><input type="checkbox" name="also" value="' + g.id + '"' + (on ? ' checked' : '') + '>' + esc(g.name) + '</label>';
+    }).join('') + '</div>';
+  }
+  function checkedAlso(form) {
+    return Array.prototype.map.call(form.querySelectorAll('input[name="also"]:checked'), function (i) { return Number(i.value); });
+  }
+
   async function booksPage(params) {
     loading('books');
     var res = await Promise.all([Api.listBooks(), Api.listCourses()]);
@@ -797,14 +826,19 @@
     var byCourse = {};
     groups.forEach(function (g) { g.ids.forEach(function (id) { byCourse[id] = g; }); });
     var shown = books.filter(function (b) {
-      return !q || [b.title, b.book_author, b.book_edition, b.original_name, b.course && b.course.name].some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; });
+      return !q || [b.title, b.book_author, b.book_edition, b.original_name, b.course && b.course.name].concat(
+        (b.course_ids || []).map(function (id) { return byCourse[id] && byCourse[id].name; })).some(function (v) { return (v || '').toLowerCase().indexOf(q) >= 0; });
     });
     var sections = [];
     var bucket = {};
     shown.forEach(function (b) {
-      var g = byCourse[b.course_id] || { key: 'x' + b.course_id, name: b.course ? b.course.name : 'Altro', degree: null, study_year: null };
-      if (!bucket[g.key]) { bucket[g.key] = { g: g, list: [] }; sections.push(bucket[g.key]); }
-      bucket[g.key].list.push(b);
+      // un libro compare in ogni corso a cui è associato (una volta sola per insegnamento)
+      (b.course_ids || [b.course_id]).forEach(function (cid) {
+        var g = byCourse[cid] || (cid === b.course_id ? { key: 'x' + cid, name: b.course ? b.course.name : 'Altro', degree: null, study_year: null } : null);
+        if (!g) return;
+        if (!bucket[g.key]) { bucket[g.key] = { g: g, list: [] }; sections.push(bucket[g.key]); }
+        if (bucket[g.key].list.indexOf(b) < 0) bucket[g.key].list.push(b);
+      });
     });
     var rank = function (g) { return (g.degree === 'triennale' ? 0 : g.degree === 'magistrale' ? 10 : 20) + (Number(g.study_year) || 9); };
     sections.sort(function (a, b) { return rank(a.g) - rank(b.g) || a.g.name.localeCompare(b.g.name, 'it'); });
@@ -957,6 +991,8 @@
           '<label>Corso *<select name="course" required><option value="">Scegli il corso…</option>' + groups.map(function (g) {
             return '<option value="' + g.id + '"' + (g.ids.indexOf(pre) >= 0 ? ' selected' : '') + '>' + esc(g.name) + (placementOf(g) ? ' — ' + esc(placementLabel(placementOf(g))) : '') + '</option>';
           }).join('') + '</select></label>' +
+          '<details class="also-box"><summary>Compare anche in altri corsi <span class="muted small">(facoltativo, es. lo stesso manuale per CF1 e CF2)</span></summary>' +
+            courseChecks(groups, [], []) + '</details>' +
           input('Titolo *', 'title', '', 'required maxlength="200" placeholder="es. Chimica generale"') +
           '<div class="form-row">' + input('Autore', 'author', '', 'maxlength="200" placeholder="es. P. Atkins, L. Jones"') +
             input('Edizione', 'edition', '', 'maxlength="60" placeholder="es. 5a ed., Zanichelli 2018"') + '</div>' +
@@ -994,6 +1030,8 @@
         label.textContent = p < 1 ? Math.round(p * 100) + '%' : 'Salvataggio…';
       });
       await Api.setBook(up.id, true, { author: form.author.value, edition: form.edition.value });
+      var also = checkedAlso(form);
+      if (also.length) await Api.setBookCourses(up.id, also);
       toast('Libro «' + form.title.value.trim() + '» aggiunto.');
       go('#/file/' + up.id);
     } catch (err) { btn.disabled = false; fail(err); }
@@ -1599,11 +1637,19 @@
       }
       case 'edit-book': {
         var bf = fileCache[id] || await Api.getFile(Number(id));
+        var bres = await Promise.all([Api.listCourses(), bf.is_book ? Api.bookCourseIds(bf.id) : Promise.resolve([])]);
+        var bgroups = groupCourses(bres[0]);
+        var mainGroup = bgroups.filter(function (g) { return g.ids.indexOf(bf.course_id) >= 0; })[0];
         openModal(bf.is_book ? 'Dati del libro' : 'Sposta nella sezione Libri',
           '<p class="muted small">«' + esc(bf.title) + '» non comparirà più tra i materiali del corso, ma nella sezione Libri e nel riquadro «Libri del corso».</p>' +
           input('Autore', 'author', bf.book_author, 'maxlength="200" placeholder="es. P. Atkins, L. Jones"') +
-          input('Edizione', 'edition', bf.book_edition, 'maxlength="60" placeholder="es. 5a edizione, Zanichelli 2018"'),
-          function (data) { return Api.setBook(bf.id, true, data); });
+          input('Edizione', 'edition', bf.book_edition, 'maxlength="60" placeholder="es. 5a edizione, Zanichelli 2018"') +
+          '<p class="field-label">Compare anche in <span class="muted small">(oltre a ' + esc(mainGroup ? mainGroup.name : 'il suo corso') + ')</span></p>' +
+          courseChecks(bgroups, bres[1], mainGroup ? mainGroup.ids : [bf.course_id]),
+          async function (data) {
+            await Api.setBook(bf.id, true, data);
+            await Api.setBookCourses(bf.id, checkedAlso(document.querySelector('.modal')));
+          });
         return;
       }
       case 'unbook': {

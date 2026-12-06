@@ -210,13 +210,16 @@
 
       async listCourses() {
         // materiali e libri contati a parte (i libri non sono tra i materiali del corso)
-        var res = await sb.from('courses').select('*, files(count), books:files(count)')
+        var res = await sb.from('courses').select('*, files(count), books:files(count), linked:book_links(count)')
           .eq('files.is_book', false).eq('books.is_book', true).order('name');
-        if (res.error) res = await sb.from('courses').select('*, files(count)').order('name'); // database non ancora aggiornato
+        // database non ancora aggiornato: senza i libri in più corsi, o senza libri
+        if (res.error) res = await sb.from('courses').select('*, files(count), books:files(count)').eq('files.is_book', false).eq('books.is_book', true).order('name');
+        if (res.error) res = await sb.from('courses').select('*, files(count)').order('name');
+        var n = function (v) { return v && v[0] ? v[0].count : 0; };
         return check(res).map(function (c) {
-          c.file_count = c.files && c.files[0] ? c.files[0].count : 0;
-          c.book_count = c.books && c.books[0] ? c.books[0].count : 0;
-          delete c.files; delete c.books;
+          c.file_count = n(c.files);
+          c.book_count = n(c.books) + n(c.linked);
+          delete c.files; delete c.books; delete c.linked;
           return c;
         });
       },
@@ -491,7 +494,24 @@
       },
       async setFolder(fileId, name) { check(await sb.rpc('set_folder', { fid: fileId, name: clean(name, 120) })); },
       // Sezione Libri
-      async listBooks() { return this.listFiles({ books: true, limit: 2000 }); },
+      // ogni libro con course_ids = corso principale + altri corsi in cui compare
+      async listBooks() {
+        var res = await sb.from('files').select(FILE_SELECT + ', links:book_links(course_id)').eq('is_book', true)
+          .order('created_at', { ascending: false }).limit(2000);
+        var rows = res.error ? await this.listFiles({ books: true, limit: 2000 }) : res.data;
+        return rows.map(function (b) {
+          b.course_ids = [b.course_id].concat((b.links || []).map(function (l) { return l.course_id; }));
+          delete b.links;
+          return b;
+        });
+      },
+      async bookCourseIds(fileId) {
+        var res = await sb.from('book_links').select('course_id').eq('file_id', fileId);
+        return res.error ? [] : res.data.map(function (r) { return r.course_id; });
+      },
+      async setBookCourses(fileId, ids) {
+        check(await sb.rpc('set_book_courses', { fid: fileId, course_ids: (ids || []).map(Number) }));
+      },
       async setBook(fileId, on, meta) {
         meta = meta || {};
         check(await sb.rpc('set_book', { fid: fileId, on_off: Boolean(on), author: clean(meta.author, 200) || null,
@@ -611,6 +631,7 @@
     }
     var favorites = [];
     var bookNotesDemo = {};
+    var bookLinksDemo = {};
     var votes = {};
     function addFile(courseId, name, blob, title, uploader, minsAgo, description) {
       var t = typeFor(name);
@@ -673,7 +694,8 @@
         await wait();
         return courses.map(function (c) {
           var mine = files.filter(function (f) { return f.course_id === c.id; });
-          return Object.assign({}, c, { file_count: mine.filter(function (f) { return !f.is_book; }).length, book_count: mine.filter(function (f) { return f.is_book; }).length });
+          var linked = Object.keys(bookLinksDemo).filter(function (k) { return bookLinksDemo[k].indexOf(c.id) >= 0 && files.some(function (f) { return f.id === Number(k) && f.is_book; }); }).length;
+          return Object.assign({}, c, { file_count: mine.filter(function (f) { return !f.is_book; }).length, book_count: mine.filter(function (f) { return f.is_book; }).length + linked });
         }).sort(function (a, b) { return a.name.localeCompare(b.name); });
       },
       async getCourse(id) { return courses.find(function (c) { return c.id === id; }) || null; },
@@ -773,7 +795,18 @@
         var f = files.find(function (x) { return x.id === fileId; });
         if (f) f.folder = clean(name, 120) || null;
       },
-      async listBooks() { return this.listFiles({ books: true, limit: 2000 }); },
+      async listBooks() {
+        return (await this.listFiles({ books: true, limit: 2000 })).map(function (b) {
+          b.course_ids = [b.course_id].concat(bookLinksDemo[b.id] || []);
+          return b;
+        });
+      },
+      async bookCourseIds(fileId) { return (bookLinksDemo[fileId] || []).slice(); },
+      async setBookCourses(fileId, ids) {
+        requireAdmin();
+        var f = files.find(function (x) { return x.id === fileId; });
+        bookLinksDemo[fileId] = (ids || []).map(Number).filter(function (id, i, a) { return id !== f.course_id && a.indexOf(id) === i; });
+      },
       async setBook(fileId, on, meta) {
         requireAdmin();
         meta = meta || {};
@@ -781,7 +814,7 @@
         if (!f) throw new Error('File non trovato');
         // come nel database: un libro è anonimo; tornando tra i materiali riprende il suo autore
         if (on && !f.is_book) { f.book_uploader = f.uploaded_by; f.uploaded_by = null; }
-        if (!on && f.is_book) { f.uploaded_by = f.book_uploader || null; }
+        if (!on && f.is_book) { f.uploaded_by = f.book_uploader || null; delete bookLinksDemo[fileId]; }
         f.is_book = Boolean(on);
         f.book_author = on ? clean(meta.author, 200) || null : null;
         f.book_edition = on ? clean(meta.edition, 60) || null : null;
