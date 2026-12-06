@@ -111,7 +111,7 @@
       auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     });
     var BUCKET = 'materiali';
-    var FILE_SELECT = '*, course:courses(id, name, color), uploader:profiles!uploaded_by(name)';
+    var FILE_SELECT = '*, course:courses!files_course_id_fkey(id, name, color), uploader:profiles!uploaded_by(name)';
     var USE_B2 = CFG.storage === 'b2';
     var me = null;
     var urlCache = {};
@@ -210,16 +210,18 @@
 
       async listCourses() {
         // materiali e libri contati a parte (i libri non sono tra i materiali del corso)
-        var res = await sb.from('courses').select('*, files(count), books:files(count), linked:book_links(count)')
-          .eq('files.is_book', false).eq('books.is_book', true).order('name');
+        // "files" e "courses" sono collegati due volte (corso del file e libri in più corsi): si indica quale collegamento usare
+        var FK = '!files_course_id_fkey';
+        var res = await sb.from('courses').select('*, mat:files' + FK + '(count), libri:files' + FK + '(count), linked:book_links(count)')
+          .eq('mat.is_book', false).eq('libri.is_book', true).order('name');
         // database non ancora aggiornato: senza i libri in più corsi, o senza libri
-        if (res.error) res = await sb.from('courses').select('*, files(count), books:files(count)').eq('files.is_book', false).eq('books.is_book', true).order('name');
-        if (res.error) res = await sb.from('courses').select('*, files(count)').order('name');
+        if (res.error) res = await sb.from('courses').select('*, mat:files' + FK + '(count), libri:files' + FK + '(count)').eq('mat.is_book', false).eq('libri.is_book', true).order('name');
+        if (res.error) res = await sb.from('courses').select('*, mat:files(count)').order('name');
         var n = function (v) { return v && v[0] ? v[0].count : 0; };
         return check(res).map(function (c) {
-          c.file_count = n(c.files);
-          c.book_count = n(c.books) + n(c.linked);
-          delete c.files; delete c.books; delete c.linked;
+          c.file_count = n(c.mat);
+          c.book_count = n(c.libri) + n(c.linked);
+          delete c.mat; delete c.libri; delete c.linked;
           return c;
         });
       },

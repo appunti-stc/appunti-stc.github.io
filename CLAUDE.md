@@ -90,6 +90,9 @@ gestiscono ruoli, sospensioni, contenuti delle pagine. Il primo utente è divent
   e `npx -y deno@2.1.4 check supabase/functions/b2/index.ts`.
 - Interfaccia: servire `docs/` e usare Playwright (`/opt/node-tools/node_modules/playwright`),
   con `supabaseUrl: ''` per la modalità anteprima.
+- Richieste vere a PostgREST: scaricare il binario `postgrest` (release GitHub) e puntarlo al DB di prova; attenzione:
+  `files`↔`courses` hanno due collegamenti (course_id e `book_links`), negli embed serve `!files_course_id_fkey`
+  e alias diversi se la stessa tabella compare due volte (es. `mat:` e `libri:`).
 
 ## Test aggiuntivi
 - Script Google: `node drive-import/test/importa.test.cjs` (Drive/Fogli/UrlFetch finti + vera funzione B2 in un
